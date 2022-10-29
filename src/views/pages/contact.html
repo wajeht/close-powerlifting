@@ -1,12 +1,13 @@
-<div>
+<div class="flex flex-col gap-4 max-w-sm mx-auto">
+  <!-- flash -->
+  <%- include('../components/flash-message.html') %>
+
+  <!-- form -->
   <form
     action="/contact"
     method="post"
-    class="flex flex-col gap-4 bg-neutral-900 p-7 rounded-md text-sm max-w-sm mx-auto"
+    class="flex flex-col gap-4 bg-neutral-900 p-7 rounded-md text-sm"
   >
-    <!-- flash -->
-    <%- include('../components/flash-message.html') %>
-
     <!-- name -->
     <div class="flex flex-col gap-1 bg-gree">
       <label for="name">Name</label>
