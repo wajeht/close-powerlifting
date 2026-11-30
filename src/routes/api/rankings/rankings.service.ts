@@ -1,6 +1,6 @@
 import type { Knex } from "knex";
 
-import type { DataStoreType } from "../../../data/database";
+import type { DatabaseState, DataStoreType } from "../../../data/database";
 import type { Entry, RankMetric, Sex } from "../../../data/types";
 import { parseWeightClass } from "../../../data/weight-class";
 import {
@@ -22,6 +22,8 @@ import type {
 
 const { defaultPerPage } = configuration.pagination;
 const PRECOMPUTED_RANKING_METRIC: RankMetric = "dots";
+const INDEXED_PAGE_MAX_RANK = 1_000;
+const INDEXED_PAGE_MIN_LIFTERS = 10_000;
 
 const SORT_TO_METRIC: Record<NonNullable<GetRankingsType["sort"]>, RankMetric> = {
   "by-dots": "dots",
@@ -87,7 +89,8 @@ export function createRankingsService(store: DataStoreType) {
     data: unknown[];
     pagination: Pagination;
   }> {
-    const { db } = store.get();
+    const state = store.get();
+    const { db } = state;
     const units: Units = query.units ?? "lbs";
     const filter = buildRankingFilter(query);
     const metric = SORT_TO_METRIC[query.sort ?? "by-dots"];
@@ -104,7 +107,7 @@ export function createRankingsService(store: DataStoreType) {
       };
     }
 
-    return filteredRankingWithPagination(db, metric, filter, units, currentPage, perPage);
+    return filteredRankingWithPagination(state, metric, filter, units, currentPage, perPage);
   }
 
   async function getFilteredRankings(
@@ -117,13 +120,7 @@ export function createRankingsService(store: DataStoreType) {
   async function getRank(rank: number): Promise<Record<string, unknown> | null> {
     const { db } = store.get();
     if (rank < 1) return null;
-    const rows = await selectGlobalRanking(db, "dots", {
-      ...buildPagination(rank, rank, 1),
-      current_page: rank,
-      per_page: 1,
-      from: rank,
-      to: rank,
-    });
+    const rows = await selectGlobalRanking(db, "dots", { from: rank, to: rank });
     return rows[0] == null ? null : buildRankingRow(rows[0], "lbs");
   }
 
@@ -170,26 +167,22 @@ function canUseGlobalRanking(filter: RankingFilter): boolean {
 }
 
 async function countGlobalRanking(db: Knex, metric: RankMetric): Promise<number> {
-  const row = await db<CountRow>("lifter_bests")
-    .where("metric", metric)
-    .count({ count: "*" })
-    .first();
+  const row = await db<CountRow>("metric_counts").where("metric", metric).select("count").first();
   return Number(row?.count ?? 0);
 }
 
 async function selectGlobalRanking(
   db: Knex,
   metric: RankMetric,
-  pagination: Pagination,
+  pagination: Pick<Pagination, "from" | "to">,
 ): Promise<RankingRow[]> {
   return db("lifter_bests as lb")
     .join("entries as e", "e.id", "lb.entry_id")
     .join("lifters as l", "l.id", "lb.lifter_id")
     .join("meets as m", "m.id", "e.meet_id")
     .where("lb.metric", metric)
+    .whereBetween("lb.rank", [pagination.from, pagination.to])
     .orderBy("lb.rank", "asc")
-    .limit(pagination.per_page)
-    .offset(pagination.from > 0 ? pagination.from - 1 : 0)
     .select({
       rank: "lb.rank",
       username: "l.username",
@@ -219,13 +212,14 @@ async function selectGlobalRanking(
 }
 
 async function filteredRankingWithPagination(
-  db: Knex,
+  state: DatabaseState,
   metric: RankMetric,
   filter: RankingFilter,
   units: Units,
   currentPage: number,
   perPage: number,
 ): Promise<{ data: unknown[]; pagination: Pagination }> {
+  const { db } = state;
   if (canUsePrecomputedFilter(metric, filter)) {
     const total = await countPrecomputedFilteredRanking(db, metric, filter);
     const pagination = buildPagination(total, currentPage, perPage);
@@ -236,7 +230,7 @@ async function filteredRankingWithPagination(
     };
   }
 
-  const total = await countFilteredRanking(db, metric, filter);
+  const total = await countFilteredRanking(state, metric, filter);
   const pagination = buildPagination(total, currentPage, perPage);
   const rows = await selectFilteredRanking(db, metric, filter, pagination);
   return {
@@ -264,14 +258,15 @@ async function countPrecomputedFilteredRanking(
   filter: RankingFilter,
 ): Promise<number> {
   if (filter.equipmentKey == null) return 0;
-  const row = await db<CountRow>("ranking_filter_bests")
+  const row = await db<{ rank: number }>("ranking_filter_bests")
     .where("metric", metric)
     .where("equipment_key", filter.equipmentKey)
     .where("sex_key", filter.sexKey ?? "all")
     .modify((query) => applyPrecomputedDimensionFilter(query, filter))
-    .count({ count: "*" })
+    .select("rank")
+    .orderBy("rank", "desc")
     .first();
-  return Number(row?.count ?? 0);
+  return row?.rank ?? 0;
 }
 
 async function selectPrecomputedFilteredRanking(
@@ -289,9 +284,8 @@ async function selectPrecomputedFilteredRanking(
     .where("rb.equipment_key", filter.equipmentKey)
     .where("rb.sex_key", filter.sexKey ?? "all")
     .modify((query) => applyPrecomputedDimensionFilter(query, filter, "rb"))
+    .whereBetween("rb.rank", [pagination.from, pagination.to])
     .orderBy("rb.rank", "asc")
-    .limit(pagination.per_page)
-    .offset(pagination.from > 0 ? pagination.from - 1 : 0)
     .select({
       rank: "rb.rank",
       username: "l.username",
@@ -342,10 +336,20 @@ function applyPrecomputedDimensionFilter(
 }
 
 async function countFilteredRanking(
-  db: Knex,
+  { db, hasBroadRankingCounts }: DatabaseState,
   metric: RankMetric,
   filter: RankingFilter,
 ): Promise<number> {
+  if (hasBroadRankingCounts && isBroadRankingFilter(filter)) {
+    const tested = filter.tested == null ? -1 : Number(filter.tested);
+    const row = await db<CountRow>("broad_ranking_counts")
+      .where("tested", tested)
+      .where("country", filter.country ?? "")
+      .select({ count: metric })
+      .first();
+    return Number(row?.count ?? 0);
+  }
+
   const { sql, bindings } = filteredEntriesSql(metric, filter);
   const result = await db.raw<CountRow[]>(
     `SELECT COUNT(DISTINCT e.lifter_id) AS count ${sql}`,
@@ -360,26 +364,12 @@ async function selectFilteredRanking(
   filter: RankingFilter,
   pagination: Pagination,
 ): Promise<RankingRow[]> {
-  const { sql, bindings } = filteredEntriesSql(metric, filter);
-  const field = fieldForRankMetric(metric);
-  return db.raw<RankingRow[]>(
+  if (pagination.items === 0) return [];
+  const { sql, bindings } = filteredRankingPageSql(metric, filter, pagination);
+  const rows = await db.raw<Omit<RankingRow, "rank">[]>(
     `
-      WITH candidates AS (
-        SELECT e.id AS entry_id, e.lifter_id, e.${field} AS value,
-          ROW_NUMBER() OVER (
-            PARTITION BY e.lifter_id ORDER BY e.${field} DESC, e.id ASC
-          ) AS lifter_rank
-        ${sql}
-      ),
-      ranked AS (
-        SELECT entry_id,
-          ROW_NUMBER() OVER (ORDER BY value DESC, entry_id ASC) AS rank
-        FROM candidates WHERE lifter_rank = 1
-      ),
-      page AS (
-        SELECT entry_id, rank FROM ranked ORDER BY rank ASC LIMIT ? OFFSET ?
-      )
-      SELECT p.rank, l.username, l.name, e.sex, e.age, e.bodyweight_kg,
+      WITH page AS (${sql})
+      SELECT l.username, l.name, e.sex, e.age, e.bodyweight_kg,
         e.weight_class_kg, e.weight_class_over, e.tested, e.equipment, e.event,
         e.best3_squat_kg, e.best3_bench_kg, e.best3_deadlift_kg, e.total_kg,
         e.dots, e.wilks, e.glossbrenner, e.goodlift, e.lifter_country,
@@ -388,70 +378,111 @@ async function selectFilteredRanking(
       JOIN entries e ON e.id = p.entry_id
       JOIN lifters l ON l.id = e.lifter_id
       JOIN meets m ON m.id = e.meet_id
-      ORDER BY p.rank ASC
+      ORDER BY p.value DESC, p.entry_id ASC
     `,
-    bindings.concat([pagination.per_page, pagination.from > 0 ? pagination.from - 1 : 0]),
+    bindings.concat([pagination.per_page, pagination.from - 1]),
   );
+  return rows.map((row, index) => ({ ...row, rank: pagination.from + index }));
+}
+
+function filteredRankingPageSql(
+  metric: RankMetric,
+  filter: RankingFilter,
+  pagination: Pagination,
+): { sql: string; bindings: Knex.RawBinding[] } {
+  const field = fieldForRankMetric(metric);
+  // For broad first pages the score index can stop once enough lifters qualify.
+  if (
+    (metric === "dots" || metric === "total") &&
+    isBroadRankingFilter(filter) &&
+    pagination.items >= INDEXED_PAGE_MIN_LIFTERS &&
+    pagination.to <= INDEXED_PAGE_MAX_RANK
+  ) {
+    const candidate = filteredEntriesSql(metric, filter, "e", false);
+    const better = filteredEntriesSql(metric, filter, "better", false);
+    return {
+      sql: `SELECT e.id AS entry_id, e.${field} AS value ${candidate.sql}
+        AND NOT EXISTS (
+          SELECT 1 ${better.sql} AND better.lifter_id = e.lifter_id
+          AND (better.${field} > e.${field} OR (better.${field} = e.${field} AND better.id < e.id))
+        )
+        ORDER BY value DESC, entry_id ASC LIMIT ? OFFSET ?`,
+      bindings: candidate.bindings.concat(better.bindings),
+    };
+  }
+
+  const { sql, bindings } = filteredEntriesSql(metric, filter);
+  return {
+    sql: `WITH candidates AS (
+        SELECT e.id AS entry_id, e.${field} AS value,
+          ROW_NUMBER() OVER (PARTITION BY e.lifter_id ORDER BY e.${field} DESC, e.id ASC) AS lifter_rank
+        ${sql}
+      )
+      SELECT entry_id, value FROM candidates WHERE lifter_rank = 1
+      ORDER BY value DESC, entry_id ASC LIMIT ? OFFSET ?`,
+    bindings,
+  };
 }
 
 function filteredEntriesSql(
   metric: RankMetric,
   filter: RankingFilter,
+  entryAlias = "e",
+  scanEntries = isBroadRankingFilter(filter),
 ): { sql: string; bindings: Knex.RawBinding[] } {
   const field = fieldForRankMetric(metric);
-  const where = [`e.${field} IS NOT NULL`];
+  const meetAlias = `${entryAlias}_meet`;
+  const where = [`${entryAlias}.${field} IS NOT NULL`];
   const bindings: Knex.RawBinding[] = [];
 
   if (filter.equipmentValues != null) {
-    where.push(`e.equipment IN (${filter.equipmentValues.map(() => "?").join(", ")})`);
+    where.push(`${entryAlias}.equipment IN (${filter.equipmentValues.map(() => "?").join(", ")})`);
     bindings.push(...filter.equipmentValues);
   }
   if (filter.sex != null) {
-    where.push("e.sex = ?");
+    where.push(`${entryAlias}.sex = ?`);
     bindings.push(filter.sex);
   }
   if (filter.weightClassKg != null) {
-    where.push("e.weight_class_kg = ?");
+    where.push(`${entryAlias}.weight_class_kg = ?`);
     bindings.push(filter.weightClassKg);
-    where.push("e.weight_class_over = ?");
+    where.push(`${entryAlias}.weight_class_over = ?`);
     bindings.push(filter.weightClassOver ? 1 : 0);
   }
   if (filter.eventValues != null) {
-    where.push(`e.event IN (${filter.eventValues.map(() => "?").join(", ")})`);
+    where.push(`${entryAlias}.event IN (${filter.eventValues.map(() => "?").join(", ")})`);
     bindings.push(...filter.eventValues);
   }
   if (filter.ageClass != null) {
-    where.push("e.age_class = ?");
+    where.push(`${entryAlias}.age_class = ?`);
     bindings.push(filter.ageClass);
   }
   if (filter.yearPrefix != null) {
-    where.push("m.date LIKE ?");
+    where.push(`${meetAlias}.date LIKE ?`);
     bindings.push(`${filter.yearPrefix}%`);
   }
   if (filter.federation != null) {
-    where.push("m.federation_slug = ?");
+    where.push(`${meetAlias}.federation_slug = ?`);
     bindings.push(filter.federation);
   }
   if (filter.tested != null) {
-    where.push("e.tested = ?");
+    where.push(`${entryAlias}.tested = ?`);
     bindings.push(filter.tested ? 1 : 0);
   }
   if (filter.country != null) {
-    where.push("LOWER(e.lifter_country) = ?");
+    where.push(`LOWER(${entryAlias}.lifter_country) = ?`);
     bindings.push(filter.country);
   }
 
   return {
-    sql: `FROM entries e ${shouldScanEntries(filter) ? "NOT INDEXED" : ""}
-      ${filter.yearPrefix != null || filter.federation != null ? "JOIN meets m ON m.id = e.meet_id" : ""}
+    sql: `FROM entries ${entryAlias} ${scanEntries ? "NOT INDEXED" : ""}
+      ${filter.yearPrefix != null || filter.federation != null ? `JOIN meets ${meetAlias} ON ${meetAlias}.id = ${entryAlias}.meet_id` : ""}
       WHERE ${where.join(" AND ")}`,
     bindings,
   };
 }
 
-function shouldScanEntries(filter: RankingFilter): boolean {
-  // Broad filters otherwise walk the lifter index and fetch millions of rows
-  // out of order. A sequential scan is faster without an indexed constraint.
+function isBroadRankingFilter(filter: RankingFilter): boolean {
   return (
     (filter.country != null || filter.tested != null) &&
     filter.equipmentValues == null &&

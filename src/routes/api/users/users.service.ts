@@ -84,7 +84,7 @@ export function createUsersService(store: DataStoreType) {
     data: { username: string; name: string }[];
     pagination: Pagination;
   }> {
-    const { db } = store.get();
+    const { db, metadata } = store.get();
     const needle = query.search?.trim() ?? "";
     const currentPage = query.current_page ?? 1;
     const perPage = query.per_page ?? defaultPerPage;
@@ -96,8 +96,10 @@ export function createUsersService(store: DataStoreType) {
     const base = db<LifterRow>("lifters");
     applyLifterSearch(base, needle);
 
-    const totalRow = await base.clone().count({ count: "*" }).first();
-    const total = Number(totalRow?.count ?? 0);
+    const total =
+      needle.length === 0
+        ? metadata.lifters
+        : Number((await base.clone().count({ count: "*" }).first())?.count ?? 0);
     const pagination = buildPagination(total, currentPage, perPage);
     const rows = await base
       .clone()

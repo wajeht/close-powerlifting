@@ -77,15 +77,7 @@ export function createRecordsService(store: DataStoreType) {
             return {
               sex,
               equipment_group: equipmentGroup,
-              records: records
-                .slice()
-                .sort(
-                  (a, b) =>
-                    a.weight_class_kg - b.weight_class_kg ||
-                    a.weight_class_over - b.weight_class_over ||
-                    a.rank - b.rank,
-                )
-                .map(formatRecord),
+              records: records.map(formatRecord),
             };
           }),
       })),

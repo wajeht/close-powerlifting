@@ -1,5 +1,6 @@
 import fs from "node:fs";
 
+import type Database from "better-sqlite3";
 import createKnex, { type Knex } from "knex";
 
 import type { LoggerType } from "../utils/logger";
@@ -19,6 +20,7 @@ export interface SnapshotMetadata {
 export interface DatabaseState {
   db: Knex;
   metadata: SnapshotMetadata;
+  hasBroadRankingCounts?: boolean;
 }
 
 export interface LoadResult {
@@ -49,14 +51,15 @@ export function createDataStore(logger: LoggerType): DataStoreType {
 
     const db = createDatabaseClient(DATABASE_FILE, true);
     try {
-      const metadata = await readMetadata(db);
+      const snapshot = await readSnapshot(db);
+      const { metadata } = snapshot;
       if (metadata.schemaVersion !== DATABASE_SCHEMA_VERSION) {
         throw new Error(
           `SQLite snapshot schema ${metadata.schemaVersion} is not supported; expected ${DATABASE_SCHEMA_VERSION}`,
         );
       }
 
-      state = { db, metadata };
+      state = { db, ...snapshot };
       const durationMs = Date.now() - startedAt;
       logger.info(
         `database ready: ${metadata.lifters} lifters, ${metadata.meets} meets, ${metadata.entries} entries in ${durationMs}ms (source last-modified=${metadata.sourceLastModified ?? "unknown"}, built ${metadata.builtAt})`,
@@ -106,23 +109,37 @@ export function createDatabaseClient(filename: string, readonly: boolean): Knex 
     pool: {
       min: 1,
       max: 1,
+      afterCreate(
+        database: Database.Database,
+        done: (error: Error | null, connection: Database.Database) => void,
+      ) {
+        if (readonly) database.pragma("mmap_size = 1073741824");
+        done(null, database);
+      },
     },
     useNullAsDefault: true,
   });
 }
 
-async function readMetadata(db: Knex): Promise<SnapshotMetadata> {
-  const rows = await db<{ key: string; value: string }>("metadata").select("key", "value");
+async function readSnapshot(db: Knex): Promise<Omit<DatabaseState, "db">> {
+  const rows = await db.raw<{ key: string; value: string; has_broad_counts: number }[]>(`
+    SELECT key, value, EXISTS (
+      SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'broad_ranking_counts'
+    ) AS has_broad_counts FROM metadata
+  `);
   const values = new Map(rows.map((row) => [row.key, row.value]));
   return {
-    schemaVersion: numberMetadata(values, "schema_version"),
-    sourceLastModified: nullableMetadata(values, "source_last_modified"),
-    builtAt: stringMetadata(values, "built_at"),
-    lifters: numberMetadata(values, "lifters"),
-    meets: numberMetadata(values, "meets"),
-    entries: numberMetadata(values, "entries"),
-    federations: numberMetadata(values, "federations"),
-    records: numberMetadata(values, "records"),
+    hasBroadRankingCounts: rows[0]?.has_broad_counts === 1,
+    metadata: {
+      schemaVersion: numberMetadata(values, "schema_version"),
+      sourceLastModified: nullableMetadata(values, "source_last_modified"),
+      builtAt: stringMetadata(values, "built_at"),
+      lifters: numberMetadata(values, "lifters"),
+      meets: numberMetadata(values, "meets"),
+      entries: numberMetadata(values, "entries"),
+      federations: numberMetadata(values, "federations"),
+      records: numberMetadata(values, "records"),
+    },
   };
 }
 

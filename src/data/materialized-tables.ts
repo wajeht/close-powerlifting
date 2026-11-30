@@ -6,12 +6,11 @@ import {
   RANKING_METRIC_DEFINITIONS,
   RECORD_CATEGORY_DEFINITIONS,
   RECORD_SEXES,
-  equipmentGroupSqlCondition,
   type RankingEquipmentDefinition,
   type RankingMetricDefinition,
   type RecordCategoryDefinition,
-  type EquipmentGroupDefinition,
 } from "./leaderboard-definitions";
+import type { Entry, Equipment, EquipmentGroup, RecordCategory, Sex } from "./types";
 
 type CountableTable = "federations" | "records";
 
@@ -21,11 +20,37 @@ interface CountRow {
   count: number;
 }
 
+interface RecordSourceRow extends Record<RecordCategoryDefinition["field"], number | null> {
+  id: number;
+  sex: Sex;
+  equipment: Equipment;
+  event: Entry["event"];
+  tested: number;
+  age_class: string | null;
+  weight_class_kg: number;
+  weight_class_over: number;
+}
+
+interface RecordCandidate {
+  entryId: number;
+  value: number;
+}
+
+interface RecordPartition {
+  sex: Sex;
+  equipmentGroup: EquipmentGroup;
+  ageClass: string | null;
+  weightClassKg: number;
+  weightClassOver: number;
+  rankings: Map<RecordCategory, RecordCandidate[]>;
+}
+
 export function createDerivedTables(db: DatabaseType): void {
   createFederationsTable(db);
   createLifterSearchTable(db);
   createLifterBestsTable(db);
   createMetricCountsTable(db);
+  createBroadRankingCountsTable(db);
   createRankingFilterBestsTable(db);
   createRecordsTable(db);
 }
@@ -117,6 +142,39 @@ function createMetricCountsTable(db: DatabaseType): void {
     GROUP BY metric;
 
     CREATE UNIQUE INDEX idx_metric_counts_metric ON metric_counts(metric);
+  `);
+}
+
+function createBroadRankingCountsTable(db: DatabaseType): void {
+  const metrics = RANKING_METRIC_DEFINITIONS.map(({ metric }) => metric);
+  const availability = RANKING_METRIC_DEFINITIONS.map(
+    ({ field, metric }) => `MAX(${field} IS NOT NULL) AS ${metric}`,
+  );
+  const availablePerLifter = metrics.map((metric) => `MAX(${metric}) AS ${metric}`);
+  const counts = metrics.map((metric) => `SUM(${metric}) AS ${metric}`);
+
+  db.exec(`
+    CREATE TEMP TABLE broad_ranking_lifter_flags AS
+    SELECT lifter_id, tested, COALESCE(LOWER(lifter_country), '') AS country, ${availability.join(", ")}
+    FROM entries
+    GROUP BY lifter_id, tested, country;
+
+    CREATE TABLE broad_ranking_counts AS
+    WITH subsets AS (
+      SELECT tested, country, ${metrics.join(", ")}
+      FROM broad_ranking_lifter_flags WHERE country <> ''
+      UNION ALL
+      SELECT tested, '', ${availablePerLifter.join(", ")}
+      FROM broad_ranking_lifter_flags GROUP BY tested, lifter_id
+      UNION ALL
+      SELECT -1, country, ${availablePerLifter.join(", ")}
+      FROM broad_ranking_lifter_flags WHERE country <> '' GROUP BY country, lifter_id
+    )
+    SELECT tested, country, ${counts.join(", ")}
+    FROM subsets GROUP BY tested, country;
+
+    CREATE UNIQUE INDEX idx_broad_ranking_counts ON broad_ranking_counts(tested, country);
+    DROP TABLE broad_ranking_lifter_flags;
   `);
 }
 
@@ -311,76 +369,125 @@ function createRecordsTable(db: DatabaseType): void {
     );
   `);
 
-  for (const category of RECORD_CATEGORY_DEFINITIONS) {
-    for (const equipmentGroup of EQUIPMENT_GROUP_DEFINITIONS) {
-      for (const sex of RECORD_SEXES) {
-        insertRecords(db, category, equipmentGroup, sex);
-      }
-    }
-  }
+  insertRecords(db);
 
   db.exec(
     "CREATE INDEX idx_records_filter ON records(category, sex, equipment_group, age_class, weight_class_kg, weight_class_over)",
   );
 }
 
-function insertRecords(
-  db: DatabaseType,
-  category: RecordCategoryDefinition,
-  equipmentGroup: EquipmentGroupDefinition,
-  sex: string,
-): void {
-  const eventPlaceholders = category.events.map(() => "?").join(", ");
-  const equipmentCondition = equipmentGroupSqlCondition(equipmentGroup, null);
-  db.prepare(`
+function insertRecords(db: DatabaseType): void {
+  const categoriesByEvent = new Map<Entry["event"], RecordCategoryDefinition[]>();
+  for (const category of RECORD_CATEGORY_DEFINITIONS) {
+    for (const event of category.events) {
+      const categories = categoriesByEvent.get(event);
+      if (categories == null) categoriesByEvent.set(event, [category]);
+      else categories.push(category);
+    }
+  }
+
+  const equipmentGroups = new Map<Equipment, EquipmentGroup>();
+  const testedGroups: EquipmentGroup[] = [];
+  for (const group of EQUIPMENT_GROUP_DEFINITIONS) {
+    if (group.testedOnly) testedGroups.push(group.name);
+    else if (group.equipment != null) equipmentGroups.set(group.equipment, group.name);
+  }
+
+  const sexPlaceholders = RECORD_SEXES.map(() => "?").join(", ");
+  // One pass keeps only the top three in each partition. Entry ID order breaks ties.
+  const entries = db.prepare<Sex[], RecordSourceRow>(`
+    SELECT id, sex, equipment, event, tested, age_class, weight_class_kg, weight_class_over,
+      best3_squat_kg, best3_bench_kg, best3_deadlift_kg, total_kg
+    FROM entries
+    WHERE sex IN (${sexPlaceholders}) AND weight_class_kg IS NOT NULL
+    ORDER BY id
+  `);
+  const partitions = new Map<string, RecordPartition>();
+  for (const entry of entries.iterate(...RECORD_SEXES)) {
+    const categories = categoriesByEvent.get(entry.event);
+    if (categories == null) continue;
+    const group = equipmentGroups.get(entry.equipment);
+    if (group != null) collectRecords(partitions, entry, group, categories);
+    if (entry.tested === 1) {
+      for (const testedGroup of testedGroups)
+        collectRecords(partitions, entry, testedGroup, categories);
+    }
+  }
+
+  const insert = db.prepare(`
     INSERT INTO records (
       category, sex, equipment_group, age_class, weight_class_kg, weight_class_over, rank, entry_id, lift_value
-    )
-    WITH source AS (
-      SELECT
-        NULL AS age_class,
-        id AS entry_id,
-        weight_class_kg,
-        weight_class_over,
-        ${category.field} AS lift_value
-      FROM entries
-      WHERE sex = ?
-        AND event IN (${eventPlaceholders})
-        AND weight_class_kg IS NOT NULL
-        AND ${category.field} > 0
-        AND ${equipmentCondition}
-      UNION ALL
-      SELECT
-        age_class,
-        id AS entry_id,
-        weight_class_kg,
-        weight_class_over,
-        ${category.field} AS lift_value
-      FROM entries
-      WHERE sex = ?
-        AND event IN (${eventPlaceholders})
-        AND age_class IS NOT NULL
-        AND weight_class_kg IS NOT NULL
-        AND ${category.field} > 0
-        AND ${equipmentCondition}
-    ),
-    candidates AS (
-      SELECT
-        age_class,
-        entry_id,
-        weight_class_kg,
-        weight_class_over,
-        lift_value,
-        ROW_NUMBER() OVER (
-          PARTITION BY age_class, weight_class_kg, weight_class_over
-          ORDER BY lift_value DESC, entry_id ASC
-        ) AS rank
-      FROM source
-    )
-    SELECT ?, ?, ?, age_class, weight_class_kg, weight_class_over, rank, entry_id, lift_value
-    FROM candidates
-    WHERE rank <= 3
-  `).run(sex, ...category.events, sex, ...category.events, category.key, sex, equipmentGroup.name);
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  db.transaction(() => {
+    for (const partition of partitions.values()) {
+      for (const [category, candidates] of partition.rankings) {
+        let rank = 1;
+        for (const candidate of candidates) {
+          insert.run(
+            category,
+            partition.sex,
+            partition.equipmentGroup,
+            partition.ageClass,
+            partition.weightClassKg,
+            partition.weightClassOver,
+            rank++,
+            candidate.entryId,
+            candidate.value,
+          );
+        }
+      }
+    }
+  })();
+}
+
+function collectRecords(
+  partitions: Map<string, RecordPartition>,
+  entry: RecordSourceRow,
+  group: EquipmentGroup,
+  categories: RecordCategoryDefinition[],
+): void {
+  collectRecordPartition(partitions, entry, group, categories, null);
+  if (entry.age_class != null)
+    collectRecordPartition(partitions, entry, group, categories, entry.age_class);
+}
+
+function collectRecordPartition(
+  partitions: Map<string, RecordPartition>,
+  entry: RecordSourceRow,
+  equipmentGroup: EquipmentGroup,
+  categories: RecordCategoryDefinition[],
+  ageClass: string | null,
+): void {
+  const key = `${entry.sex}:${equipmentGroup}:${entry.weight_class_kg}:${entry.weight_class_over}:${ageClass == null ? "" : `age:${ageClass}`}`;
+  let partition = partitions.get(key);
+  if (partition == null) {
+    partition = {
+      sex: entry.sex,
+      equipmentGroup,
+      ageClass,
+      weightClassKg: entry.weight_class_kg,
+      weightClassOver: entry.weight_class_over,
+      rankings: new Map(),
+    };
+    partitions.set(key, partition);
+  }
+
+  for (const { key: category, field } of categories) {
+    const value = entry[field];
+    if (value == null || value <= 0) continue;
+    let ranked = partition.rankings.get(category);
+    if (ranked == null) {
+      ranked = [];
+      partition.rankings.set(category, ranked);
+    }
+    const last = ranked[2];
+    if (last != null && value <= last.value) continue;
+    const index = ranked.findIndex((candidate) => value > candidate.value);
+    if (index === -1) ranked.push({ entryId: entry.id, value });
+    else ranked.splice(index, 0, { entryId: entry.id, value });
+    if (ranked.length > 3) ranked.pop();
+  }
 }
 
 export function countRows(db: DatabaseType, table: CountableTable): number {

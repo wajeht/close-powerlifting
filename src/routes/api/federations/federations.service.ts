@@ -35,10 +35,6 @@ export interface FederationStats {
   meets_by_year: Array<{ year: number; meet_count: number }>;
 }
 
-interface CountRow {
-  count: string | number;
-}
-
 interface MeetRow {
   path: string;
   meet_name: string;
@@ -59,12 +55,10 @@ export function createFederationsService(store: DataStoreType) {
     data: FederationRow[];
     pagination: Pagination;
   }> {
-    const { db } = store.get();
-    const totalRow = await db<CountRow>("federations").count({ count: "*" }).first();
-    const total = Number(totalRow?.count ?? 0);
+    const { db, metadata } = store.get();
     const currentPage = query.current_page ?? 1;
     const perPage = query.per_page ?? defaultPerPage;
-    const pagination = buildPagination(total, currentPage, perPage);
+    const pagination = buildPagination(metadata.federations, currentPage, perPage);
     const rows = await db<FederationRow>("federations")
       .select("slug", "code", "parent_slug", "meet_count")
       .orderBy("meet_count", "desc")

@@ -23,14 +23,18 @@ type HomeRankings = Awaited<ReturnType<typeof buildHomeRankings>>;
 export function createGeneralRouter(context: AppContext) {
   const middleware = createMiddleware(context.helpers, context.logger);
   const app = new OpenAPIHono();
-  const homeRankingsCache = createMemoryCache<HomeRankings>({
-    ttlMs: Number.POSITIVE_INFINITY,
-  });
+  const rankingsBySnapshot = new WeakMap<
+    StoreState,
+    ReturnType<typeof createMemoryCache<HomeRankings>>
+  >();
 
   async function getHomeRankings(state: StoreState): Promise<HomeRankings> {
-    const cached = homeRankingsCache.get(HOME_RANKINGS_CACHE_KEY);
-    if (cached !== undefined) return cached;
-    return homeRankingsCache.set(HOME_RANKINGS_CACHE_KEY, await buildHomeRankings(state));
+    let cache = rankingsBySnapshot.get(state);
+    if (cache == null) {
+      cache = createMemoryCache({ ttlMs: Number.POSITIVE_INFINITY });
+      rankingsBySnapshot.set(state, cache);
+    }
+    return cache.getOrSet(HOME_RANKINGS_CACHE_KEY, () => buildHomeRankings(state));
   }
 
   app.get("/", middleware.cacheControlMiddleware(ONE_DAY_SECONDS), async (c) => {

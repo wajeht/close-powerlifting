@@ -1,7 +1,12 @@
+import { gunzipSync } from "node:zlib";
+
+import { Hono } from "hono";
+import { compress } from "hono/compress";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { createApp } from "./app";
 import { configuration } from "./configuration";
+import { createSnapshotResponseCache } from "./routes/api/snapshot-response-cache";
 import { createTestContext } from "./tests/fixtures";
 
 vi.mock("./configuration", async (importOriginal) => {
@@ -51,6 +56,57 @@ describe("public browser access in production", () => {
 
     expect(response.status).toBe(200);
     expect((await response.json()).status).toBe("success");
+  });
+
+  it("should reuse snapshot responses while keeping per-request headers and readiness", async () => {
+    const query = vi.fn();
+    context.store.get().db.on("query", query);
+    const path = "/api/rankings?per_page=1";
+    const [first, repeated] = await Promise.all([
+      app.request(path),
+      app.request(path, { headers: { Origin: "https://client.example" } }),
+    ]);
+    const body = await first.text();
+    expect(await repeated.text()).toBe(body);
+    expect(repeated.headers.get("ETag")).toBe(first.headers.get("ETag"));
+    expect(repeated.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(repeated.headers.get("X-Request-Id")).not.toBe(first.headers.get("X-Request-Id"));
+    expect(repeated.headers.get("RateLimit-Remaining")).toBe("98");
+    expect(query).toHaveBeenCalledTimes(2);
+
+    const warmed = await app.request(path);
+    expect(await warmed.text()).toBe(body);
+    expect(query).toHaveBeenCalledTimes(2);
+
+    context.store.reset();
+    const unavailable = await app.request(path);
+    expect(unavailable.status).not.toBe(200);
+  });
+
+  it("should reuse a large gzip response and respect weighted encoding preferences", async () => {
+    const fixture = new Hono();
+    const json = { data: "x".repeat(1024 * 1024) };
+    const handler = vi.fn((c: import("hono").Context) => c.json(json));
+    fixture.use(compress());
+    fixture.use("/api/*", createSnapshotResponseCache(context.store));
+    fixture.get("/api/example", handler);
+
+    const identity = await fixture.request("/api/example");
+    const body = await identity.text();
+    const gzipResponse = await fixture.request("/api/example", {
+      headers: { "Accept-Encoding": "gzip, deflate" },
+    });
+    expect(gzipResponse.headers.get("Content-Encoding")).toBe("gzip");
+    expect(gzipResponse.headers.get("Vary")).toBe("Accept-Encoding");
+    expect(gzipResponse.headers.get("ETag")).toBe(`W/${identity.headers.get("ETag")}`);
+    expect(gunzipSync(Buffer.from(await gzipResponse.arrayBuffer())).toString()).toBe(body);
+
+    const deflateResponse = await fixture.request("/api/example", {
+      headers: { "Accept-Encoding": "gzip;q=0, deflate" },
+    });
+    expect(deflateResponse.headers.get("Content-Encoding")).toBe("deflate");
+    await deflateResponse.arrayBuffer();
+    expect(handler).toHaveBeenCalledOnce();
   });
 
   it("should allow cross-origin HEAD requests", async () => {

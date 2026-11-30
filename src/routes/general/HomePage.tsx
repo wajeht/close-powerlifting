@@ -24,11 +24,15 @@ export const HomePage: FC<HomePageProps> = ({ rankings }) => (
       <div class="mx-auto max-w-5xl px-4 text-center">
         <div class="max-w-8xl pointer-events-none absolute -top-40 left-1/2 -z-10 h-[900px] w-full -translate-x-1/2 opacity-10">
           <div class="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-black" />
-          <img
-            src="/img/sumo-deadlift.webp"
-            alt=""
-            class="h-full w-full object-cover object-top [mask-image:radial-gradient(ellipse_at_center,black_45%,transparent_80%)]"
-          />
+          <picture class="block h-full w-full">
+            <source srcset="/img/sumo-deadlift.avif" type="image/avif" />
+            <img
+              src="/img/sumo-deadlift.webp"
+              alt=""
+              decoding="async"
+              class="h-full w-full object-cover object-top [mask-image:radial-gradient(ellipse_at_center,black_45%,transparent_80%)]"
+            />
+          </picture>
         </div>
         <p class="fade-in-heading mb-4 text-sm font-medium uppercase tracking-wider text-power">
           Powerlifting Data API
