@@ -8,24 +8,26 @@ RUN --mount=type=cache,target=/root/.npm npm install --global npm@11.17.0
 
 WORKDIR /usr/src/app
 
+COPY package.json package-lock.json .npmrc ./
+
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+
+FROM dependencies AS native-dependencies
+
 # ca-certificates are needed for Node fetch TLS; build tools are only for
-# native Node modules in this build stage.
+# building native Node modules.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates python3 make g++ && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-COPY package.json package-lock.json .npmrc ./
+RUN --mount=type=cache,target=/root/.npm npm rebuild sharp better-sqlite3 --ignore-scripts=false
 
-# Install all deps (dev included for build tools); rebuild native modules.
-RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund && \
-    npm rebuild sharp better-sqlite3 --ignore-scripts=false
-
-FROM dependencies AS production-dependencies
+FROM native-dependencies AS production-dependencies
 
 RUN --mount=type=cache,target=/root/.npm npm prune --omit=dev --no-audit --no-fund
 
-FROM dependencies AS snapshot-tools
+FROM native-dependencies AS snapshot-tools
 
 # Include the download and fallback builder inputs so app edits reuse the SQLite layer.
 COPY scripts/download-snapshot.ts ./scripts/
@@ -51,6 +53,14 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /usr/src/app
+
+FROM runtime-base AS verified-runtime-base
+
+# Cache the native module check independently of compiled application files.
+USER node
+RUN --network=none \
+    --mount=type=bind,from=production-dependencies,source=/usr/src/app/node_modules,target=/usr/src/app/node_modules \
+    node --no-warnings -e "require('better-sqlite3')(':memory:').close()"
 
 FROM runtime-base AS runtime-snapshot
 
