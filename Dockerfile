@@ -23,21 +23,13 @@ FROM dependencies AS production-dependencies
 
 RUN --mount=type=cache,target=/root/.npm npm prune --omit=dev --no-audit --no-fund
 
-FROM dependencies AS snapshot
+FROM dependencies AS snapshot-tools
 
 # Include the download and fallback builder inputs so app edits reuse the SQLite layer.
 COPY scripts/download-snapshot.ts ./scripts/
 COPY src/data/csv-normalization.ts src/data/database-builder.ts src/data/database-files.ts \
      src/data/leaderboard-definitions.ts src/data/materialized-tables.ts src/data/weight-class.ts ./src/data/
 COPY src/utils/logger.ts ./src/utils/
-
-# Pre-built runtime snapshot lives in the configured GitHub Release. If the
-# release asset is missing during a schema rollout, snapshot:download rebuilds
-# it locally from OPL's CSV so the image still ships self-contained.
-ARG SNAPSHOT_REPO=wajeht/close-powerlifting
-ARG SNAPSHOT_TAG=snapshot-latest
-ARG SNAPSHOT_CACHE_BUST=0
-RUN echo "Snapshot cache key: $SNAPSHOT_CACHE_BUST" && npm run snapshot:download
 
 FROM dependencies AS build
 
@@ -49,7 +41,7 @@ COPY scripts ./scripts
 RUN npm run build:prod && \
     find dist -name "*.map" -delete
 
-FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5
+FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS runtime
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends curl && \
@@ -61,8 +53,20 @@ WORKDIR /usr/src/app
 # Numeric ownership lets BuildKit resolve linked copies without the runtime filesystem.
 COPY --link --chown=1000:1000 package.json package-lock.json .npmrc ./
 COPY --link --chown=1000:1000 --from=production-dependencies /usr/src/app/node_modules ./node_modules
-# Keep the large SQLite layer before the app files so app edits reuse it.
-COPY --chown=1000:1000 --from=snapshot /usr/src/app/src/data/snapshot/close-powerlifting.sqlite ./dist/src/data/snapshot/
+
+# Mount the downloader and write directly to the runtime path to cache SQLite once.
+ARG SNAPSHOT_REPO=wajeht/close-powerlifting
+ARG SNAPSHOT_TAG=snapshot-latest
+ARG SNAPSHOT_CACHE_BUST=0
+RUN --mount=type=bind,from=snapshot-tools,source=/usr/src/app,target=/tmp/snapshot-tools,rw \
+    --mount=type=bind,from=snapshot-tools,source=/etc/ssl/certs,target=/etc/ssl/certs \
+    echo "Snapshot cache key: $SNAPSHOT_CACHE_BUST" && \
+    mkdir -p dist/src/data/snapshot && \
+    ln -s "$PWD/dist/src/data/snapshot" /tmp/snapshot-tools/src/data/snapshot && \
+    cd /tmp/snapshot-tools && \
+    ./node_modules/.bin/tsx --no-cache scripts/download-snapshot.ts && \
+    chown -R node:node /usr/src/app/dist
+
 COPY --link --chown=1000:1000 --from=build /usr/src/app/dist ./dist
 COPY --link --chown=1000:1000 --from=build /usr/src/app/public ./public
 
@@ -76,3 +80,9 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
 ENV APP_ENV=production
 
 CMD ["node", "--no-warnings", "dist/src/server.js"]
+
+FROM runtime AS verify
+
+RUN --network=none node --version
+
+FROM runtime AS production

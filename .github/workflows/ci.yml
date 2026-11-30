@@ -133,14 +133,12 @@ jobs:
           context: .
           file: ./Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
-          load: ${{ github.event_name == 'pull_request' }}
+          target: ${{ github.event_name == 'pull_request' && 'verify' || 'production' }}
+          outputs: ${{ github.event_name == 'pull_request' && 'type=cacheonly' || '' }}
           tags: ${{ steps.image-name.outputs.IMAGE_URL }}
           build-args: SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
           cache-from: type=gha
           cache-to: type=gha,mode=max,ignore-error=true
-      - name: Verify production runtime
-        if: github.event_name == 'pull_request'
-        run: docker run --rm --network none --entrypoint node ${{ steps.image-name.outputs.IMAGE_URL }} --version
 
   deploy:
     if: >
