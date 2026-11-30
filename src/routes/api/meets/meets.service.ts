@@ -51,12 +51,13 @@ export function createMeetsService(store: DataStoreType) {
     data: unknown[];
     pagination: Pagination;
   }> {
-    const { db } = store.get();
+    const { db, metadata } = store.get();
     const base = db<MeetRow>("meets");
-    applyMeetFilters(base, query);
+    const hasFilters = applyMeetFilters(base, query);
 
-    const totalRow = await base.clone().count({ count: "*" }).first();
-    const total = Number(totalRow?.count ?? 0);
+    const total = hasFilters
+      ? Number((await base.clone().count({ count: "*" }).first())?.count ?? 0)
+      : metadata.meets;
     const currentPage = query.current_page ?? 1;
     const perPage = query.per_page ?? defaultPerPage;
     const pagination = buildPagination(total, currentPage, perPage);
@@ -137,7 +138,7 @@ export function createMeetsService(store: DataStoreType) {
 function applyMeetFilters(
   queryBuilder: Knex.QueryBuilder<MeetRow>,
   query: ListMeetsQueryType,
-): void {
+): boolean {
   if (query.federation != null) queryBuilder.where("federation_slug", toSlug(query.federation));
   if (query.from != null) queryBuilder.where("date", ">=", query.from);
   if (query.to != null) queryBuilder.where("date", "<=", query.to);
@@ -146,6 +147,14 @@ function applyMeetFilters(
   if (query.state != null)
     queryBuilder.whereRaw("LOWER(meet_state) = ?", [query.state.toLowerCase()]);
   if (query.search != null) queryBuilder.where("meet_name", "like", `%${query.search}%`);
+  return (
+    query.federation != null ||
+    query.from != null ||
+    query.to != null ||
+    query.country != null ||
+    query.state != null ||
+    query.search != null
+  );
 }
 
 async function lookupMeet(db: Knex, params: GetMeetParamType): Promise<MeetRow | null> {

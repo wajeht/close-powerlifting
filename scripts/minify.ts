@@ -1,5 +1,6 @@
 import fs from "fs";
 import path from "path";
+import { brotliCompressSync } from "node:zlib";
 import { minify as minifyHtml } from "html-minifier-terser";
 import { minify as terserMinify } from "terser";
 
@@ -84,6 +85,11 @@ async function main(): Promise<void> {
   console.log("Starting minification...\n");
 
   await Promise.all([minifyJavaScript(), minifyHtmlFiles()]);
+
+  const stylesheet = path.join(__dirname, "..", "public", "css", "style.css");
+  if (fs.existsSync(stylesheet)) {
+    fs.writeFileSync(`${stylesheet}.br`, brotliCompressSync(fs.readFileSync(stylesheet)));
+  }
 
   console.log("\nMinification complete!");
 }

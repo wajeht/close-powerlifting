@@ -20,6 +20,7 @@ interface RouteDefinition {
 interface RouteStatusCacheEntry {
   routeGroups: RouteGroup[];
   expiresAt: number;
+  healthy: boolean;
 }
 
 // Per-route timeout for background probes. Keep this bounded, but /status
@@ -102,14 +103,14 @@ async function probeRoute(baseUrl: string, path: string): Promise<RouteStatus> {
     const response = await fetch(`${baseUrl}${path}`, {
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    const body = await response.text();
+    const body = await readBodyPreview(response);
     return {
       status: response.ok,
       method: "GET",
       url: path,
       date: response.headers.get("date") ?? new Date().toUTCString(),
       durationMs: Date.now() - startedAt,
-      body: formatBody(body),
+      body,
     };
   } catch {
     return {
@@ -120,6 +121,23 @@ async function probeRoute(baseUrl: string, path: string): Promise<RouteStatus> {
       durationMs: Date.now() - startedAt,
       body: null,
     };
+  }
+}
+
+async function readBodyPreview(response: Response): Promise<string | null> {
+  const reader = response.body?.getReader();
+  if (reader == null) return null;
+
+  const decoder = new TextDecoder();
+  let body = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return formatBody(body + decoder.decode());
+    body += decoder.decode(value, { stream: true });
+    if (body.length > MAX_STATUS_BODY_LENGTH * 4) {
+      await reader.cancel().catch(() => undefined);
+      return `${body.slice(0, MAX_STATUS_BODY_LENGTH)}\n... [truncated]`;
+    }
   }
 }
 
@@ -174,6 +192,7 @@ export function refreshRouteStatusesInBackground(baseUrl: string): void {
       routeStatusCache = {
         routeGroups,
         expiresAt: Date.now() + CACHE_TTL_MS,
+        healthy: routeGroups.every((group) => group.routes.every((route) => route.status)),
       };
     })
     .catch(() => {
@@ -196,9 +215,7 @@ export function warmRouteStatuses(baseUrl: string): void {
 // triggering a probe sweep on the request path. Returns null until the
 // first probe completes.
 export function getCachedRouteHealth(): boolean | null {
-  const groups = routeStatusCache?.routeGroups;
-  if (groups == null) return null;
-  return groups.every((g) => g.routes.every((r) => r.status));
+  return routeStatusCache?.healthy ?? null;
 }
 
 export function resetRouteStatusesForTesting(): void {

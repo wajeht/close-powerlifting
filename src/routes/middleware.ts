@@ -85,6 +85,7 @@ export function createMiddleware(helpers: HelpersType, logger: LoggerType): Midd
   };
 
   const rateBuckets = new Map<string, RateBucket>();
+  let nextRateBucketCleanup = 0;
 
   const rateLimitMiddleware: MiddlewareHandler = async (c, next) => {
     if (configuration.app.env !== "production") return next();
@@ -94,6 +95,12 @@ export function createMiddleware(helpers: HelpersType, logger: LoggerType): Midd
     if (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1") return next();
 
     const now = Date.now();
+    if (now >= nextRateBucketCleanup) {
+      for (const [address, recorded] of rateBuckets) {
+        if (recorded.resetAt <= now) rateBuckets.delete(address);
+      }
+      nextRateBucketCleanup = now + RATE_WINDOW_MS;
+    }
     const bucket = rateBuckets.get(ip);
     if (bucket == null || bucket.resetAt <= now) {
       rateBuckets.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });

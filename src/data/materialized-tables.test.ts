@@ -33,6 +33,7 @@ function createRecordsDatabase(): Database.Database {
       weight_class_over INTEGER NOT NULL DEFAULT 0,
       event TEXT NOT NULL DEFAULT 'SBD',
       tested INTEGER NOT NULL DEFAULT 0,
+      lifter_country TEXT,
       place_status TEXT,
       best3_squat_kg REAL,
       best3_bench_kg REAL,
@@ -46,6 +47,33 @@ function createRecordsDatabase(): Database.Database {
   `);
   return db;
 }
+
+describe("broad ranking counts", () => {
+  it("counts each athlete once per filter and only for metrics they have", () => {
+    const db = createRecordsDatabase();
+    try {
+      db.exec(`
+        INSERT INTO entries (lifter_id, weight_class_kg, lifter_country, tested, dots, total_kg)
+        VALUES (1, 93, 'USA', 1, 500, 450), (1, 93, 'usa', 0, 400, NULL),
+          (1, 93, 'Canada', 1, NULL, 475), (2, 93, 'USA', 1, NULL, 305),
+          (2, 93, 'CANADA', 1, 340, 365), (3, 93, NULL, 0, 200, NULL);
+      `);
+
+      createDerivedTables(db);
+
+      const count = db.prepare(
+        "SELECT dots, total FROM broad_ranking_counts WHERE tested = ? AND country = ?",
+      );
+      expect(count.get(1, "")).toEqual({ dots: 2, total: 2 });
+      expect(count.get(0, "")).toEqual({ dots: 2, total: 0 });
+      expect(count.get(-1, "usa")).toEqual({ dots: 1, total: 2 });
+      expect(count.get(-1, "canada")).toEqual({ dots: 1, total: 2 });
+      expect(count.get(0, "usa")).toEqual({ dots: 1, total: 0 });
+    } finally {
+      db.close();
+    }
+  });
+});
 
 describe("record materialization", () => {
   it.each(RECORD_METRICS)(
