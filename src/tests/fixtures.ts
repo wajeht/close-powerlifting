@@ -251,6 +251,38 @@ export function createTestContext(): AppContext {
   return createFixtureContext(makeFixtureData());
 }
 
+export function createBroadRankingTestContext(): AppContext {
+  const data = makeFixtureData();
+  const tiedEntry = {
+    lifterId: 0,
+    meetId: 2,
+    lifterCountry: "Canada",
+    tested: true,
+    dots: 685,
+    totalKg: 1055,
+  };
+  data.entries.push(
+    makeEntry(tiedEntry),
+    makeEntry({ ...tiedEntry, tested: false, dots: 800, totalKg: 1200 }),
+    makeEntry({ ...tiedEntry, lifterCountry: "USA", dots: 800, totalKg: 1200 }),
+  );
+
+  for (let index = 0; index < 10_000; index++) {
+    const lifterId = data.lifters.length;
+    data.lifters.push({ username: `broad-lifter-${index}`, name: `Broad Lifter ${index}` });
+    data.entries.push(
+      makeEntry({
+        ...tiedEntry,
+        lifterId,
+        dots: index < 2 ? tiedEntry.dots : 100,
+        totalKg: index < 2 ? tiedEntry.totalKg : 100,
+      }),
+    );
+  }
+
+  return createFixtureContext(data);
+}
+
 export function createWeightClassTestContext(): AppContext {
   const data = makeFixtureData();
   const entries: Entry[] = [];

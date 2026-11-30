@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { createTestContext } from "../../../tests/fixtures";
+import { createBroadRankingTestContext, createTestContext } from "../../../tests/fixtures";
 import { createRankingsService } from "./rankings.service";
 
 function service() {
@@ -197,6 +197,32 @@ describe("rankings service", () => {
         from: 3,
         to: 4,
       });
+    });
+
+    it("breaks ties by entry ID across indexed ranking pages", async () => {
+      const { store } = createBroadRankingTestContext();
+      await store.get().db.schema.alterTable("entries", (table) => {
+        table.index("lifter_id", "idx_entries_lifter_id");
+        table.index("dots", "idx_entries_dots");
+        table.index("total_kg", "idx_entries_total");
+      });
+      const rankings = createRankingsService(store);
+
+      for (const sort of ["by-dots", "by-total"] as const) {
+        const query = { country: "Canada", tested: true, per_page: 2, sort };
+        const first = await rankings.getRankings(query);
+        const second = await rankings.getRankings({ ...query, current_page: 2 });
+
+        expect(first.data).toMatchObject([
+          { username: "edcoan", meet_date: "2024-09-01", rank: 1 },
+          { username: "broad-lifter-0", rank: 2 },
+        ]);
+        expect(second.data).toMatchObject([
+          { username: "broad-lifter-1", rank: 3 },
+          { username: "broad-lifter-2", rank: 4 },
+        ]);
+        expect(second.pagination).toMatchObject({ items: 10_001, current_page: 2, from: 3, to: 4 });
+      }
     });
 
     it("matches legacy filtered responses for the same filters, units, and pagination", async () => {
