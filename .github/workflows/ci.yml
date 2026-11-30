@@ -105,26 +105,14 @@ jobs:
         id: snapshot-changes
         if: github.event_name == 'pull_request'
         run: |
-          if git diff --quiet HEAD^ HEAD -- Dockerfile .dockerignore .github/workflows \
+          if ! git diff --quiet HEAD^ HEAD -- Dockerfile .dockerignore .github/workflows \
             package.json package-lock.json .npmrc scripts src/data src/utils/logger.ts; then
-            echo "app_only=true" >> "$GITHUB_OUTPUT"
+            echo "affected=true" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Verify Docker image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          target: runtime
-          outputs: type=cacheonly
-          build-args: RUNTIME_BASE=verified-runtime-base
-          cache-from: |
-            type=gha,scope=app
-            type=gha
-          cache-to: type=gha,scope=app,mode=max,ignore-error=true
 
       - name: Get snapshot cache key
         id: snapshot
-        if: github.event_name == 'pull_request' && steps.snapshot-changes.outputs.app_only != 'true'
+        if: steps.snapshot-changes.outputs.affected == 'true'
         env: &snapshot-environment
           GH_TOKEN: ${{ github.token }}
         run: &snapshot-version |
@@ -132,15 +120,19 @@ jobs:
             --jq '[.assets[] | select(.name == "close-powerlifting.sqlite.gz" or .name == "close-powerlifting.sqlite") | .id] | sort | join("-")' || true)
           echo "key=${asset_ids:-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
-      - name: Verify Docker image with the release snapshot
-        if: github.event_name == 'pull_request' && steps.snapshot-changes.outputs.app_only != 'true'
+      - name: Verify Docker image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          target: verify
+          target: ${{ steps.snapshot-changes.outputs.affected == 'true' && 'verify' || 'runtime' }}
           outputs: type=cacheonly
-          build-args: SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
-          cache-from: type=gha
+          build-args: |
+            RUNTIME_BASE=${{ steps.snapshot-changes.outputs.affected == 'true' && 'runtime-snapshot' || 'verified-runtime-base' }}
+            SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
+          cache-from: |
+            type=gha,scope=app
+            type=gha
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,scope=app,mode=max,ignore-error=true' || '' }}
 
   publish:
     name: Publish
