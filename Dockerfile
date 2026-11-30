@@ -58,11 +58,12 @@ RUN apt-get update && \
 
 WORKDIR /usr/src/app
 
-COPY --link --chown=node:node package.json package-lock.json .npmrc ./
-COPY --link --chown=node:node --from=production-dependencies /usr/src/app/node_modules ./node_modules
-COPY --link --chown=node:node --from=build /usr/src/app/dist ./dist
-COPY --link --chown=node:node --from=build /usr/src/app/public ./public
-COPY --link --chown=node:node --from=snapshot /usr/src/app/src/data/snapshot/close-powerlifting.sqlite ./dist/src/data/snapshot/
+# Numeric ownership lets BuildKit resolve linked copies without the runtime filesystem.
+COPY --link --chown=1000:1000 package.json package-lock.json .npmrc ./
+COPY --link --chown=1000:1000 --from=production-dependencies /usr/src/app/node_modules ./node_modules
+COPY --link --chown=1000:1000 --from=build /usr/src/app/dist ./dist
+COPY --link --chown=1000:1000 --from=build /usr/src/app/public ./public
+COPY --link --chown=1000:1000 --from=snapshot /usr/src/app/src/data/snapshot/close-powerlifting.sqlite ./dist/src/data/snapshot/
 
 USER node
 
