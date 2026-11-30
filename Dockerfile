@@ -34,6 +34,7 @@ COPY scripts/download-snapshot.ts ./scripts/
 COPY src/data/csv-normalization.ts src/data/database-builder.ts src/data/database-files.ts \
      src/data/leaderboard-definitions.ts src/data/materialized-tables.ts src/data/weight-class.ts ./src/data/
 COPY src/utils/logger.ts ./src/utils/
+RUN ln -s "$PWD/dist/src/data/snapshot" ./src/data/snapshot
 
 FROM dependencies AS build
 
@@ -64,17 +65,18 @@ RUN --network=none \
 
 FROM runtime-base AS runtime-snapshot
 
+# Set ownership before downloading the multi-GB database.
+RUN install -d -o node -g node dist dist/src dist/src/data dist/src/data/snapshot
+USER node
+
 ARG SNAPSHOT_REPO=wajeht/close-powerlifting
 ARG SNAPSHOT_TAG=snapshot-latest
 ARG SNAPSHOT_CACHE_BUST=0
-RUN --mount=type=bind,from=snapshot-tools,source=/usr/src/app,target=/tmp/snapshot-tools,rw \
+RUN --mount=type=bind,from=snapshot-tools,source=/usr/src/app,target=/tmp/snapshot-tools \
     --mount=type=bind,from=snapshot-tools,source=/etc/ssl/certs,target=/etc/ssl/certs \
     echo "Snapshot cache key: $SNAPSHOT_CACHE_BUST" && \
-    mkdir -p dist/src/data/snapshot && \
-    ln -s "$PWD/dist/src/data/snapshot" /tmp/snapshot-tools/src/data/snapshot && \
     cd /tmp/snapshot-tools && \
-    ./node_modules/.bin/tsx --no-cache scripts/download-snapshot.ts && \
-    chown -R node:node /usr/src/app/dist
+    ./node_modules/.bin/tsx --no-cache scripts/download-snapshot.ts
 
 FROM ${RUNTIME_BASE} AS runtime
 
