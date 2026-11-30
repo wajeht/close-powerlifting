@@ -82,7 +82,7 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
 
     steps:
       - name: Check out repository
@@ -103,6 +103,7 @@ jobs:
 
       - name: Check whether the snapshot build is affected
         id: snapshot-changes
+        if: github.event_name == 'pull_request'
         run: |
           if git diff --quiet HEAD^ HEAD -- Dockerfile .dockerignore .github/workflows \
             package.json package-lock.json .npmrc scripts src/data src/utils/logger.ts; then
@@ -116,12 +117,14 @@ jobs:
           target: runtime
           outputs: type=cacheonly
           build-args: RUNTIME_BASE=verified-runtime-base
-          cache-from: type=gha
-          cache-to: type=gha,mode=max,ignore-error=true
+          cache-from: |
+            type=gha,scope=app
+            type=gha
+          cache-to: type=gha,scope=app,mode=max,ignore-error=true
 
       - name: Get snapshot cache key
         id: snapshot
-        if: steps.snapshot-changes.outputs.app_only != 'true'
+        if: github.event_name == 'pull_request' && steps.snapshot-changes.outputs.app_only != 'true'
         env: &snapshot-environment
           GH_TOKEN: ${{ github.token }}
         run: &snapshot-version |
@@ -130,7 +133,7 @@ jobs:
           echo "key=${asset_ids:-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       - name: Verify Docker image with the release snapshot
-        if: steps.snapshot-changes.outputs.app_only != 'true'
+        if: github.event_name == 'pull_request' && steps.snapshot-changes.outputs.app_only != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -189,8 +192,8 @@ jobs:
           tags: ${{ steps.image-name.outputs.IMAGE_URL }}
           build-args: SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
           cache-from: |
-            type=gha
             type=registry,ref=${{ steps.image-name.outputs.CACHE_REF }}
+            type=gha,scope=app
           cache-to: type=registry,ref=${{ steps.image-name.outputs.CACHE_REF }},mode=max,ignore-error=true
 
   deploy:
@@ -254,8 +257,8 @@ jobs:
           tags: ${{ steps.image-name.outputs.IMAGE_URL }}
           build-args: SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
           cache-from: |
-            type=gha
             type=registry,ref=${{ steps.image-name.outputs.CACHE_REF }}
+            type=gha,scope=app
           provenance: false
           sbom: false
 
