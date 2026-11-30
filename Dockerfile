@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
+ARG RUNTIME_BASE=runtime-snapshot
+
 FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS dependencies
 
 RUN --mount=type=cache,target=/root/.npm npm install --global npm@11.17.0
@@ -41,7 +43,7 @@ COPY scripts ./scripts
 RUN npm run build:prod && \
     find dist -name "*.map" -delete
 
-FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS runtime
+FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS runtime-base
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends curl && \
@@ -50,11 +52,8 @@ RUN apt-get update && \
 
 WORKDIR /usr/src/app
 
-# Numeric ownership lets BuildKit resolve linked copies without the runtime filesystem.
-COPY --link --chown=1000:1000 package.json package-lock.json .npmrc ./
-COPY --link --chown=1000:1000 --from=production-dependencies /usr/src/app/node_modules ./node_modules
+FROM runtime-base AS runtime-snapshot
 
-# Mount the downloader and write directly to the runtime path to cache SQLite once.
 ARG SNAPSHOT_REPO=wajeht/close-powerlifting
 ARG SNAPSHOT_TAG=snapshot-latest
 ARG SNAPSHOT_CACHE_BUST=0
@@ -67,6 +66,11 @@ RUN --mount=type=bind,from=snapshot-tools,source=/usr/src/app,target=/tmp/snapsh
     ./node_modules/.bin/tsx --no-cache scripts/download-snapshot.ts && \
     chown -R node:node /usr/src/app/dist
 
+FROM ${RUNTIME_BASE} AS runtime
+
+# Numeric ownership lets BuildKit merge app layers without extracting SQLite.
+COPY --link --chown=1000:1000 package.json package-lock.json .npmrc ./
+COPY --link --chown=1000:1000 --from=production-dependencies /usr/src/app/node_modules ./node_modules
 COPY --link --chown=1000:1000 --from=build /usr/src/app/dist ./dist
 COPY --link --chown=1000:1000 --from=build /usr/src/app/public ./public
 
@@ -83,6 +87,6 @@ CMD ["node", "--no-warnings", "dist/src/server.js"]
 
 FROM runtime AS verify
 
-RUN --network=none node --version
+RUN --network=none node --no-warnings -e "require('better-sqlite3')(':memory:').close()"
 
 FROM runtime AS production
