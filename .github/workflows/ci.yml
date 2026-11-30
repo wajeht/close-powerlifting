@@ -128,12 +128,12 @@ jobs:
             echo "app_only=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - &snapshot-version
-        name: Get snapshot cache key
+      - name: Get snapshot cache key
         id: snapshot
-        env:
+        if: github.event_name != 'pull_request' || steps.snapshot-changes.outputs.app_only != 'true'
+        env: &snapshot-environment
           GH_TOKEN: ${{ github.token }}
-        run: |
+        run: &snapshot-version |
           asset_ids=$(gh api repos/wajeht/close-powerlifting/releases/tags/snapshot-latest \
             --jq '[.assets[] | select(.name == "close-powerlifting.sqlite.gz" or .name == "close-powerlifting.sqlite") | .id] | sort | join("-")' || true)
           echo "key=${asset_ids:-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
@@ -148,12 +148,22 @@ jobs:
           outputs: ${{ github.event_name == 'pull_request' && 'type=cacheonly' || '' }}
           tags: ${{ steps.image-name.outputs.IMAGE_URL }}
           build-args: |
-            RUNTIME_BASE=${{ steps.snapshot-changes.outputs.app_only == 'true' && 'runtime-base' || 'runtime-snapshot' }}
+            RUNTIME_BASE=${{ github.event_name == 'pull_request' && 'runtime-base' || 'runtime-snapshot' }}
             SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
           cache-from: |
             type=gha
             ${{ github.event_name != 'pull_request' && format('type=registry,ref={0}', steps.image-name.outputs.CACHE_REF) || '' }}
           cache-to: ${{ github.event_name == 'pull_request' && 'type=gha,mode=max,ignore-error=true' || format('type=registry,ref={0},mode=max,ignore-error=true', steps.image-name.outputs.CACHE_REF) }}
+
+      - name: Verify Docker image with the release snapshot
+        if: github.event_name == 'pull_request' && steps.snapshot-changes.outputs.app_only != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: verify
+          outputs: type=cacheonly
+          build-args: SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
+          cache-from: type=gha
 
   deploy:
     if: >
@@ -202,7 +212,10 @@ jobs:
           printf 'IMAGE_URL=%s\nCACHE_REF=%s:build-cache\nTAG=%s\n' \
             "$IMAGE_URL" "${IMAGE_URL%:*}" "$TAG" >> "$GITHUB_OUTPUT"
 
-      - *snapshot-version
+      - name: Get snapshot cache key
+        id: snapshot
+        env: *snapshot-environment
+        run: *snapshot-version
 
       - name: Build and push Docker Image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
