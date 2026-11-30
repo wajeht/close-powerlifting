@@ -117,6 +117,16 @@ jobs:
           echo "IMAGE_URL=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "TAG=$TAG" >> "$GITHUB_OUTPUT"
 
+      - &snapshot-version
+        name: Get snapshot cache key
+        id: snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asset_ids=$(gh api repos/wajeht/close-powerlifting/releases/tags/snapshot-latest \
+            --jq '[.assets[] | select(.name == "close-powerlifting.sqlite.gz" or .name == "close-powerlifting.sqlite") | .id] | sort | join("-")' || true)
+          echo "key=${asset_ids:-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
       - name: Build and push Docker Image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -125,7 +135,9 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           load: ${{ github.event_name == 'pull_request' }}
           tags: ${{ steps.image-name.outputs.IMAGE_URL }}
-          build-args: SNAPSHOT_CACHE_BUST=${{ github.run_id }}
+          build-args: SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max,ignore-error=true
       - name: Verify production runtime
         if: github.event_name == 'pull_request'
         run: docker run --rm --network none --entrypoint node ${{ steps.image-name.outputs.IMAGE_URL }} --version
@@ -177,6 +189,8 @@ jobs:
           echo "IMAGE_URL=$IMAGE_URL" >> "$GITHUB_OUTPUT"
           echo "TAG=$TAG" >> "$GITHUB_OUTPUT"
 
+      - *snapshot-version
+
       - name: Build and push Docker Image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -184,8 +198,9 @@ jobs:
           file: ./Dockerfile
           push: true
           tags: ${{ steps.image-name.outputs.IMAGE_URL }}
+          build-args: SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: type=gha,mode=max,ignore-error=true
           provenance: false
           sbom: false
 
