@@ -21,13 +21,19 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-RUN --mount=type=cache,target=/root/.npm npm rebuild sharp better-sqlite3 --ignore-scripts=false
+RUN --mount=type=cache,target=/root/.npm npm rebuild better-sqlite3 --ignore-scripts=false
 
-FROM native-dependencies AS production-dependencies
+FROM dependencies AS sqlite-dependencies
+
+# Keep the compiler toolchain out of the snapshot tools and production dependencies.
+COPY --link --from=native-dependencies /etc/ssl/certs /etc/ssl/certs
+COPY --link --from=native-dependencies /usr/src/app/node_modules/better-sqlite3 ./node_modules/better-sqlite3
+
+FROM sqlite-dependencies AS production-dependencies
 
 RUN --mount=type=cache,target=/root/.npm npm prune --omit=dev --no-audit --no-fund
 
-FROM native-dependencies AS snapshot-tools
+FROM sqlite-dependencies AS snapshot-tools
 
 # Include the download and fallback builder inputs so app edits reuse the SQLite layer.
 COPY scripts/download-snapshot.ts ./scripts/
