@@ -56,7 +56,7 @@ export const RANKING_EVENT_DEFINITIONS: ReadonlyArray<RankingEventDefinition> = 
 export interface RecordCategoryDefinition {
   key: RecordCategory;
   title: string;
-  field: string;
+  field: "best3_squat_kg" | "best3_bench_kg" | "best3_deadlift_kg" | "total_kg";
   events: ReadonlyArray<Entry["event"]>;
 }
 
@@ -122,16 +122,4 @@ export function fieldForRankMetric(metric: RankMetric): string {
     if (definition.metric === metric) return definition.field;
   }
   throw new Error(`Unknown rank metric: ${metric}`);
-}
-
-export function equipmentGroupSqlCondition(
-  definition: EquipmentGroupDefinition,
-  tableAlias: string | null,
-): string {
-  const prefix = tableAlias == null ? "" : `${tableAlias}.`;
-  if (definition.testedOnly) return `${prefix}tested = 1`;
-  if (definition.equipment == null) {
-    throw new Error(`Equipment group ${definition.name} has no equipment value`);
-  }
-  return `${prefix}equipment = '${definition.equipment}'`;
 }

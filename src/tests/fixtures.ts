@@ -274,6 +274,7 @@ function createFixtureContext(data: FixtureData): AppContext {
   context.store.set({
     db: createDatabaseClient(databaseFile, false),
     metadata,
+    hasBroadRankingCounts: true,
   });
   return context;
 }

@@ -35,7 +35,7 @@ FROM dependencies AS build
 
 COPY tsconfig*.json ./
 COPY --exclude=data/snapshot src ./src
-COPY --exclude=css/style.css public ./public
+COPY --exclude=css/style.css --exclude=css/style.css.br public ./public
 COPY scripts ./scripts
 
 RUN npm run build:prod && \

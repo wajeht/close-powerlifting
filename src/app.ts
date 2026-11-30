@@ -53,7 +53,17 @@ export function createApp(context: AppContext): HonoApp {
   // files (images, fonts) skip body-buffering middlewares.
   const onStaticFound = (_path: string, c: import("hono").Context) =>
     c.header("Cache-Control", STATIC_CACHE_CONTROL);
-  app.use("/css/*", serveStatic({ root: "./public", onFound: onStaticFound }));
+  app.use(
+    "/css/*",
+    serveStatic({
+      root: "./public",
+      precompressed: configuration.app.env === "production",
+      onFound(path, c) {
+        onStaticFound(path, c);
+        c.header("Vary", "Accept-Encoding");
+      },
+    }),
+  );
   app.use("/js/*", serveStatic({ root: "./public", onFound: onStaticFound }));
   app.use("/img/*", serveStatic({ root: "./public", onFound: onStaticFound }));
   app.use("/fonts/*", serveStatic({ root: "./public", onFound: onStaticFound }));
@@ -104,14 +114,20 @@ export function createApp(context: AppContext): HonoApp {
 
   app.route("/", createMainRouter(context));
 
-  app.doc31("/docs/api.json", {
-    openapi: "3.1.0",
-    info: {
-      title: "close-powerlifting API",
-      version: configuration.app.version,
-      description: "An intuitive REST API for the OpenPowerlifting dataset.",
-    },
-    servers: [{ url: "/" }],
+  let openApiBody: string | undefined;
+  app.get("/docs/api.json", (c) => {
+    openApiBody ??= JSON.stringify(
+      app.getOpenAPI31Document({
+        openapi: "3.1.0",
+        info: {
+          title: "close-powerlifting API",
+          version: configuration.app.version,
+          description: "An intuitive REST API for the OpenPowerlifting dataset.",
+        },
+        servers: [{ url: "/" }],
+      }),
+    );
+    return c.body(openApiBody, 200, { "Content-Type": "application/json" });
   });
   app.get("/docs/api", swaggerUI({ url: "/docs/api.json" }));
 
