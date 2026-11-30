@@ -1,6 +1,8 @@
-FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS build
+# syntax=docker/dockerfile:1.19
 
-RUN cd /tmp && npm install --global npm@11.17.0
+FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS dependencies
+
+RUN --mount=type=cache,target=/root/.npm npm install --global npm@11.17.0
 
 WORKDIR /usr/src/app
 
@@ -11,20 +13,23 @@ RUN apt-get update && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
-# Copy package files first for better layer caching.
-COPY package*.json .npmrc ./
+COPY package.json package-lock.json .npmrc ./
 
 # Install all deps (dev included for build tools); rebuild native modules.
-RUN npm ci --no-audit --no-fund && \
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund && \
     npm rebuild sharp better-sqlite3 --ignore-scripts=false
 
-# TS config (changes less frequently than source).
-COPY tsconfig*.json ./
+FROM dependencies AS production-dependencies
 
-# Source.
-COPY src ./src
-COPY public ./public
-COPY scripts ./scripts
+RUN --mount=type=cache,target=/root/.npm npm prune --omit=dev --no-audit --no-fund
+
+FROM dependencies AS snapshot
+
+# Include the download and fallback builder inputs so app edits reuse the SQLite layer.
+COPY scripts/download-snapshot.ts ./scripts/
+COPY src/data/csv-normalization.ts src/data/database-builder.ts src/data/database-files.ts \
+     src/data/leaderboard-definitions.ts src/data/materialized-tables.ts src/data/weight-class.ts ./src/data/
+COPY src/utils/logger.ts ./src/utils/
 
 # Pre-built runtime snapshot lives in the configured GitHub Release. If the
 # release asset is missing during a schema rollout, snapshot:download rebuilds
@@ -32,20 +37,17 @@ COPY scripts ./scripts
 ARG SNAPSHOT_REPO=wajeht/close-powerlifting
 ARG SNAPSHOT_TAG=snapshot-latest
 ARG SNAPSHOT_CACHE_BUST=0
-RUN mkdir -p src/data/snapshot && \
-    BASE="https://github.com/${SNAPSHOT_REPO}/releases/download/${SNAPSHOT_TAG}" && \
-    echo "Fetching snapshot from $BASE (cache-bust=$SNAPSHOT_CACHE_BUST)" && \
-    SNAPSHOT_REPO="${SNAPSHOT_REPO}" SNAPSHOT_TAG="${SNAPSHOT_TAG}" npm run snapshot:download && \
-    ls -lh src/data/snapshot/
+RUN echo "Snapshot cache key: $SNAPSHOT_CACHE_BUST" && npm run snapshot:download
 
-# Compile TS + minify CSS. The runtime reads exclusively from dist/ and
-# public/ — src/ is never copied to the final image (Hono JSX compiles
-# down to dist/), so the only post-build cleanup needed is dropping the
-# sourcemaps we don't ship.
+FROM dependencies AS build
+
+COPY tsconfig*.json ./
+COPY --exclude=data/snapshot src ./src
+COPY --exclude=css/style.css public ./public
+COPY scripts ./scripts
+
 RUN npm run build:prod && \
-    find dist -name "*.map" -delete && \
-    npm prune --omit=dev --no-audit --no-fund && \
-    npm cache clean --force
+    find dist -name "*.map" -delete
 
 FROM node:26.13.1-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5
 
@@ -56,14 +58,11 @@ RUN apt-get update && \
 
 WORKDIR /usr/src/app
 
-COPY --chown=node:node package*.json .npmrc ./
-COPY --chown=node:node --from=build /usr/src/app/node_modules ./node_modules
-
-COPY --chown=node:node --from=build /usr/src/app/dist ./dist
-COPY --chown=node:node --from=build /usr/src/app/public ./public
-
-# Snapshot was downloaded or built above; copy only the runtime SQLite file.
-COPY --chown=node:node --from=build /usr/src/app/src/data/snapshot/close-powerlifting.sqlite ./dist/src/data/snapshot/
+COPY --link --chown=node:node package.json package-lock.json .npmrc ./
+COPY --link --chown=node:node --from=production-dependencies /usr/src/app/node_modules ./node_modules
+COPY --link --chown=node:node --from=build /usr/src/app/dist ./dist
+COPY --link --chown=node:node --from=build /usr/src/app/public ./public
+COPY --link --chown=node:node --from=snapshot /usr/src/app/src/data/snapshot/close-powerlifting.sqlite ./dist/src/data/snapshot/
 
 USER node
 
