@@ -180,13 +180,15 @@ jobs:
         with:
           context: .
           push: true
+          outputs: &registry-output type=image,oci-mediatypes=true,compression=zstd,compression-level=1
           target: production
           tags: ${{ steps.image-name.outputs.IMAGE_URL }}
           build-args: SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
           cache-from: |
             type=registry,ref=${{ steps.image-name.outputs.CACHE_REF }}
             type=gha,scope=app
-          cache-to: type=registry,ref=${{ steps.image-name.outputs.CACHE_REF }},mode=max,ignore-error=true
+          # Share compressed layers between the image and its build cache.
+          cache-to: type=registry,ref=${{ steps.image-name.outputs.CACHE_REF }},mode=max,compression=zstd,compression-level=1,ignore-error=true
 
   deploy:
     if: >
@@ -246,6 +248,7 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
+          outputs: *registry-output
           tags: ${{ steps.image-name.outputs.IMAGE_URL }}
           build-args: SNAPSHOT_CACHE_BUST=${{ steps.snapshot.outputs.key }}
           cache-from: |
