@@ -13,6 +13,7 @@ import {
 import type { Entry, Equipment, EquipmentGroup, RecordCategory, Sex } from "./types";
 
 type CountableTable = "federations" | "records";
+type EntryMetrics = [entryId: number, lifterId: number, ...values: Array<number | null>];
 
 const PRECOMPUTED_RANKING_METRIC = "dots";
 
@@ -84,33 +85,61 @@ function createLifterBestsTable(db: DatabaseType): void {
     );
   `);
 
-  for (const { metric, field } of RANKING_METRIC_DEFINITIONS) {
-    db.prepare(`
-      INSERT INTO lifter_bests (metric, lifter_id, entry_id, value, rank)
-      WITH best AS (
-        SELECT
-          lifter_id,
-          id AS entry_id,
-          ${field} AS value,
-          ROW_NUMBER() OVER (
-            PARTITION BY lifter_id
-            ORDER BY ${field} DESC, id ASC
-          ) AS lifter_rank
-        FROM entries
-        WHERE ${field} IS NOT NULL
-      ),
-      ranked AS (
-        SELECT
-          lifter_id,
-          entry_id,
-          value,
-          ROW_NUMBER() OVER (ORDER BY value DESC, entry_id ASC) AS rank
-        FROM best
-        WHERE lifter_rank = 1
-      )
-      SELECT ?, lifter_id, entry_id, value, rank FROM ranked
-    `).run(metric);
+  const lifterIds = db
+    .prepare<[], number>("SELECT DISTINCT lifter_id FROM entries ORDER BY lifter_id")
+    .pluck()
+    .all();
+  const offsets = new Map<number, number>();
+  for (const [offset, lifterId] of lifterIds.entries()) {
+    offsets.set(lifterId, offset);
   }
+  const bests = RANKING_METRIC_DEFINITIONS.map(({ metric }, index) => ({
+    metric,
+    column: index + 2,
+    entryIds: new Float64Array(lifterIds.length).fill(Number.NaN),
+    values: new Float64Array(lifterIds.length),
+  }));
+  const fields = RANKING_METRIC_DEFINITIONS.map(({ field }) => field);
+  const entries = db
+    .prepare<[], EntryMetrics>(`
+    SELECT id, lifter_id, ${fields.join(", ")} FROM entries ORDER BY id
+  `)
+    .raw();
+
+  // Entry ID order keeps the first entry when values tie.
+  for (const row of entries.iterate()) {
+    const [entryId, lifterId] = row;
+    const offset = offsets.get(lifterId);
+    if (offset == null) throw new Error(`Missing ranking offset for lifter ${lifterId}`);
+    for (const { column, entryIds, values } of bests) {
+      const value = row[column];
+      if (value != null && (Number.isNaN(entryIds[offset]) || value > (values[offset] ?? 0))) {
+        entryIds[offset] = entryId;
+        values[offset] = value;
+      }
+    }
+  }
+
+  const insert = db.prepare(`
+    INSERT INTO lifter_bests (metric, lifter_id, entry_id, value, rank) VALUES (?, ?, ?, ?, ?)
+  `);
+  db.transaction(() => {
+    for (const { metric, entryIds, values } of bests) {
+      const rankedOffsets: number[] = [];
+      for (let offset = 0; offset < lifterIds.length; offset++) {
+        if (!Number.isNaN(entryIds[offset])) rankedOffsets.push(offset);
+      }
+      rankedOffsets.sort(
+        (left, right) =>
+          (values[right] ?? 0) - (values[left] ?? 0) ||
+          (entryIds[left] ?? 0) - (entryIds[right] ?? 0),
+      );
+      let rank = 1;
+      for (const offset of rankedOffsets) {
+        insert.run(metric, lifterIds[offset], entryIds[offset], values[offset], rank++);
+      }
+    }
+  })();
 
   db.exec(`
     CREATE UNIQUE INDEX idx_lifter_bests_metric_rank ON lifter_bests(metric, rank);
@@ -212,15 +241,27 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
   const bindings: string[] = [];
   const equipmentSelects: string[] = [];
   for (const equipment of RANKING_EQUIPMENT_DEFINITIONS) {
-    equipmentSelects.push(rankingEquipmentSelect(metric, equipment));
+    equipmentSelects.push(rankingEquipmentSelect(equipment));
     bindings.push(equipment.key, ...equipment.equipment);
   }
 
+  // The best entry for an exact combination can also compete in broader filters.
   db.prepare(`
     INSERT INTO ranking_filter_bests (
       metric, equipment_key, sex_key, weight_class_kg, weight_class_over, age_class, entry_id, rank
     )
-    WITH equipment_entries AS (
+    WITH ordered_entries AS MATERIALIZED (
+      SELECT
+        id AS entry_id, lifter_id, equipment, sex, weight_class_kg, weight_class_over, age_class,
+        ROW_NUMBER() OVER (ORDER BY ${metric.field} DESC, id ASC) AS entry_order
+      FROM entries
+      WHERE ${metric.field} IS NOT NULL
+    ), finest_bests AS MATERIALIZED (
+      SELECT equipment, sex, weight_class_kg, weight_class_over, age_class, lifter_id,
+        MIN(entry_order) AS entry_order
+      FROM ordered_entries
+      GROUP BY equipment, sex, weight_class_kg, weight_class_over, age_class, lifter_id
+    ), equipment_entries AS (
       ${equipmentSelects.join("\nUNION ALL\n")}
     ),
     candidates AS (
@@ -230,9 +271,8 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
         NULL AS weight_class_kg,
         NULL AS weight_class_over,
         NULL AS age_class,
-        entry_id,
         lifter_id,
-        value
+        entry_order
       FROM equipment_entries
       UNION ALL
       SELECT
@@ -241,9 +281,8 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
         NULL AS weight_class_kg,
         NULL AS weight_class_over,
         NULL AS age_class,
-        entry_id,
         lifter_id,
-        value
+        entry_order
       FROM equipment_entries
       WHERE sex IN ('M', 'F')
       UNION ALL
@@ -253,9 +292,8 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
         weight_class_kg,
         weight_class_over,
         NULL AS age_class,
-        entry_id,
         lifter_id,
-        value
+        entry_order
       FROM equipment_entries
       WHERE weight_class_kg IS NOT NULL
       UNION ALL
@@ -265,9 +303,8 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
         weight_class_kg,
         weight_class_over,
         NULL AS age_class,
-        entry_id,
         lifter_id,
-        value
+        entry_order
       FROM equipment_entries
       WHERE sex IN ('M', 'F')
         AND weight_class_kg IS NOT NULL
@@ -278,9 +315,8 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
         NULL AS weight_class_kg,
         NULL AS weight_class_over,
         age_class,
-        entry_id,
         lifter_id,
-        value
+        entry_order
       FROM equipment_entries
       WHERE age_class IS NOT NULL
       UNION ALL
@@ -290,9 +326,8 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
         NULL AS weight_class_kg,
         NULL AS weight_class_over,
         age_class,
-        entry_id,
         lifter_id,
-        value
+        entry_order
       FROM equipment_entries
       WHERE sex IN ('M', 'F')
         AND age_class IS NOT NULL
@@ -304,14 +339,9 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
         weight_class_kg,
         weight_class_over,
         age_class,
-        entry_id,
-        lifter_id,
-        value,
-        ROW_NUMBER() OVER (
-          PARTITION BY equipment_key, sex_key, weight_class_kg, weight_class_over, age_class, lifter_id
-          ORDER BY value DESC, entry_id ASC
-        ) AS lifter_rank
+        MIN(entry_order) AS entry_order
       FROM candidates
+      GROUP BY equipment_key, sex_key, weight_class_kg, weight_class_over, age_class, lifter_id
     ),
     ranked AS (
       SELECT
@@ -320,37 +350,32 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
         weight_class_kg,
         weight_class_over,
         age_class,
-        entry_id,
+        entry_order,
         ROW_NUMBER() OVER (
           PARTITION BY equipment_key, sex_key, weight_class_kg, weight_class_over, age_class
-          ORDER BY value DESC, entry_id ASC
+          ORDER BY entry_order
         ) AS rank
       FROM best
-      WHERE lifter_rank = 1
     )
-    SELECT ?, equipment_key, sex_key, weight_class_kg, weight_class_over, age_class, entry_id, rank
-    FROM ranked
+    SELECT ?, ranked.equipment_key, ranked.sex_key, ranked.weight_class_kg,
+      ranked.weight_class_over, ranked.age_class, ordered_entries.entry_id, ranked.rank
+    FROM ranked JOIN ordered_entries USING (entry_order)
   `).run(...bindings, metric.metric);
 }
 
-function rankingEquipmentSelect(
-  metric: RankingMetricDefinition,
-  equipment: RankingEquipmentDefinition,
-): string {
+function rankingEquipmentSelect(equipment: RankingEquipmentDefinition): string {
   const equipmentPlaceholders = equipment.equipment.map(() => "?").join(", ");
   return `
     SELECT
       ? AS equipment_key,
-      id AS entry_id,
       lifter_id,
       sex,
       weight_class_kg,
       weight_class_over,
       age_class,
-      ${metric.field} AS value
-    FROM entries
-    WHERE ${metric.field} IS NOT NULL
-      AND equipment IN (${equipmentPlaceholders})
+      entry_order
+    FROM finest_bests
+    WHERE equipment IN (${equipmentPlaceholders})
   `;
 }
 
