@@ -43,7 +43,12 @@ jobs:
         run: npm run database:build
 
       - name: Compress database
-        run: gzip -kf src/data/snapshot/close-powerlifting.sqlite
+        run: |
+          if command -v pigz >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends pigz; }; then
+            pigz -kf src/data/snapshot/close-powerlifting.sqlite
+          else
+            gzip -kf src/data/snapshot/close-powerlifting.sqlite
+          fi
 
       - name: Show database size
         run: ls -lh src/data/snapshot/
