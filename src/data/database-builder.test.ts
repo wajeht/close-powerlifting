@@ -69,7 +69,7 @@ describe("buildDatabase", () => {
         WeightClassKg: "84+",
         Best3SquatKg: "250",
         TotalKg: "570",
-        Dots: "450",
+        Dots: "400",
       },
       {
         Name: "Failed Lifter",
@@ -162,7 +162,7 @@ describe("buildDatabase", () => {
           weight_class_over: 1,
           bodyweight_kg: 90,
           best3_squat_kg: 250,
-          dots: 450,
+          dots: 400,
         },
       ]);
       expect(
@@ -179,6 +179,18 @@ describe("buildDatabase", () => {
         { weight_class_kg: 84, weight_class_over: 0, rank: 1 },
         { weight_class_kg: 84, weight_class_over: 1, rank: 1 },
       ]);
+      expect(
+        db
+          .prepare(`
+          SELECT entry_id, rank FROM ranking_filter_bests
+          WHERE metric = 'dots' AND equipment_key = 'raw' AND sex_key = 'women'
+            AND weight_class_kg IS NULL AND age_class IS NULL
+        `)
+          .all(),
+      ).toEqual([{ entry_id: 1, rank: 1 }]);
+      expect(
+        db.prepare("SELECT entry_id, rank FROM lifter_bests WHERE metric = 'dots'").all(),
+      ).toEqual([{ entry_id: 1, rank: 1 }]);
       expect(
         db
           .prepare(`
