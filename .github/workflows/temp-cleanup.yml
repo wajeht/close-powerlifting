@@ -13,6 +13,7 @@ on:
 permissions:
   contents: read
   deployments: write
+  pull-requests: write
 
 # Serialize cleanups per PR. Never cancel an in-flight cleanup — a half-torn-
 # down stack is worse than waiting an extra few seconds.
@@ -26,7 +27,7 @@ jobs:
     if: >
       github.event.action == 'closed' ||
       (github.event.action == 'unlabeled' && github.event.label.name == 'temp-deploy')
-    uses: wajeht/docker-cd-deploy-workflow/.github/workflows/temp-cleanup.yaml@0bc04980ed44366020f68363a15a923b36307059 # v0.0.29
+    uses: wajeht/docker-cd-deploy-workflow/.github/workflows/temp-cleanup.yaml@5535d46153a4a7db5d95739ecb21eb3dc20f9226 # v0.0.30
     with:
       app-path: apps/close-powerlifting
     secrets:
