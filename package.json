@@ -41,7 +41,7 @@
   "dependencies": {
     "@hono/node-server": "2.1.11",
     "@hono/swagger-ui": "0.6.2",
-    "@hono/zod-openapi": "1.6.3",
+    "@hono/zod-openapi": "1.6.4",
     "better-sqlite3": "13.2.0",
     "hono": "4.13.23",
     "knex": "3.3.0",
