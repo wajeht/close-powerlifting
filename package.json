@@ -43,7 +43,7 @@
     "@hono/swagger-ui": "0.6.3",
     "@hono/zod-openapi": "1.6.4",
     "better-sqlite3": "13.2.0",
-    "hono": "4.13.23",
+    "hono": "4.13.24",
     "knex": "3.3.0",
     "zod": "4.6.7"
   },
