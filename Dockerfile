@@ -2,7 +2,7 @@
 
 ARG RUNTIME_BASE=runtime-snapshot
 
-FROM node:26.14.0-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS dependencies
+FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS dependencies
 
 RUN --mount=type=cache,target=/root/.npm npm install --global npm@11.17.0
 
@@ -51,7 +51,7 @@ COPY scripts ./scripts
 RUN npm run build:prod && \
     find dist -name "*.map" -delete
 
-FROM node:26.14.0-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS runtime-base
+FROM node:26.15.0-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS runtime-base
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends curl && \
