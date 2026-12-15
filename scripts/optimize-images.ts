@@ -6,7 +6,9 @@ import sharp from "sharp";
 import { createLogger } from "../src/utils/logger";
 
 const logger = createLogger();
-const IMG_DIR = path.join(__dirname, "..", "public", "img");
+// __dirname exists in the CommonJS build; ESM runners (vpx) resolve from the project root instead.
+const projectRoot = typeof __dirname !== "undefined" ? path.join(__dirname, "..") : process.cwd();
+const IMG_DIR = path.join(projectRoot, "public", "img");
 
 interface OptimizationResult {
   file: string;

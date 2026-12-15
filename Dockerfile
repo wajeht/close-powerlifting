@@ -79,7 +79,7 @@ RUN --mount=type=bind,from=snapshot-tools,source=/usr/src/app,target=/tmp/snapsh
     mkdir -p dist/src/data/snapshot && \
     ln -s "$PWD/dist/src/data/snapshot" /tmp/snapshot-tools/src/data/snapshot && \
     cd /tmp/snapshot-tools && \
-    ./node_modules/.bin/tsx --no-cache scripts/download-snapshot.ts && \
+    ./node_modules/.bin/vpx scripts/download-snapshot.ts && \
     chown -R node:node /usr/src/app/dist
 
 FROM ${RUNTIME_BASE} AS runtime
