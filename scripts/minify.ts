@@ -4,8 +4,10 @@ import { brotliCompressSync } from "node:zlib";
 import { minify as minifyHtml } from "html-minifier-terser";
 import { minify as terserMinify } from "terser";
 
-const distDir = path.join(__dirname, "..", "dist");
-const viewsDir = path.join(__dirname, "..", "src", "routes");
+// __dirname exists in the CommonJS build; ESM runners (vpx) resolve from the project root instead.
+const projectRoot = typeof __dirname !== "undefined" ? path.join(__dirname, "..") : process.cwd();
+const distDir = path.join(projectRoot, "dist");
+const viewsDir = path.join(projectRoot, "src", "routes");
 
 function getAllFiles(dir: string, ext: string, files: string[] = []): string[] {
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -86,7 +88,7 @@ async function main(): Promise<void> {
 
   await Promise.all([minifyJavaScript(), minifyHtmlFiles()]);
 
-  const stylesheet = path.join(__dirname, "..", "public", "css", "style.css");
+  const stylesheet = path.join(projectRoot, "public", "css", "style.css");
   if (fs.existsSync(stylesheet)) {
     fs.writeFileSync(`${stylesheet}.br`, brotliCompressSync(fs.readFileSync(stylesheet)));
   }
