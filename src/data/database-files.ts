@@ -8,7 +8,11 @@ export const SNAPSHOT_DIR = resolveSnapshotDir();
 export const DATABASE_FILE = path.join(SNAPSHOT_DIR, DATABASE_FILE_NAME);
 
 function resolveSnapshotDir(): string {
-  const compiledSnapshotDir = path.join(__dirname, "snapshot");
+  // __dirname exists in the CommonJS build; ESM runners (vpx) use the source snapshot directory.
+  const compiledSnapshotDir =
+    typeof __dirname !== "undefined"
+      ? path.join(__dirname, "snapshot")
+      : path.join(process.cwd(), "src", "data", "snapshot");
   if (hasSnapshot(compiledSnapshotDir)) return compiledSnapshotDir;
 
   const sourceSnapshotDir = path.join(process.cwd(), "src", "data", "snapshot");

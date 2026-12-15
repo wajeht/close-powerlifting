@@ -78,7 +78,7 @@ format:
 	@$(EXEC) npm run format
 
 typecheck:
-	@$(EXEC) npx tsc --noEmit
+	@$(EXEC) npm run check -- --no-fmt --no-lint
 
 check:
 	@$(MAKE) lint

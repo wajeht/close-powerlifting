@@ -3,7 +3,10 @@ import path from "node:path";
 
 import packageJson from "../package.json";
 
-const envPath = path.resolve(__dirname, "..", ".env");
+// __dirname exists in the CommonJS build; ESM runners (vpx) resolve from the project root instead.
+const projectRoot =
+  typeof __dirname !== "undefined" ? path.resolve(__dirname, "..") : process.cwd();
+const envPath = path.resolve(projectRoot, ".env");
 if (fs.existsSync(envPath)) process.loadEnvFile(envPath);
 
 export type Env = "production" | "development" | "testing" | "local";

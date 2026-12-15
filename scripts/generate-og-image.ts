@@ -9,9 +9,11 @@ const HEIGHT = 630;
 const POWER_RED = "#dc2626";
 
 async function main() {
-  const fontDir = path.join(__dirname, "..", "public", "fonts");
-  const backgroundPath = path.join(__dirname, "..", "public", "img", "sumo-deadlift.webp");
-  const outputPath = path.join(__dirname, "..", "public", "img", "og.png");
+  // __dirname exists in the CommonJS build; ESM runners (vpx) resolve from the project root instead.
+  const projectRoot = typeof __dirname !== "undefined" ? path.join(__dirname, "..") : process.cwd();
+  const fontDir = path.join(projectRoot, "public", "fonts");
+  const backgroundPath = path.join(projectRoot, "public", "img", "sumo-deadlift.webp");
+  const outputPath = path.join(projectRoot, "public", "img", "og.png");
 
   const interMedium = fs.readFileSync(path.join(fontDir, "Inter-Medium.ttf"));
   const interBold = fs.readFileSync(path.join(fontDir, "Inter-Bold.ttf"));
