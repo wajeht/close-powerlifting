@@ -63,7 +63,7 @@
     "tailwindcss": "4.3.5",
     "terser": "5.51.4",
     "unzipper": "0.12.5",
-    "vite-plus": "1.10.0",
+    "vite-plus": "1.11.0",
     "vitest": "5.1.2"
   },
   "overrides": {
