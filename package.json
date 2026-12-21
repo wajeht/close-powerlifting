@@ -24,7 +24,6 @@
     "rebuild:native": "npm rebuild sharp better-sqlite3 --ignore-scripts=false",
     "database:build": "vpx ./scripts/build-database.ts",
     "snapshot:build": "npm run database:build",
-    "snapshot:download": "vpx ./scripts/download-snapshot.ts",
     "test:watch": "APP_ENV=testing NODE_ENV=testing NODE_NO_WARNINGS=1 vp test watch",
     "test": "APP_ENV=testing NODE_ENV=testing NODE_NO_WARNINGS=1 vp test",
     "test:coverage": "APP_ENV=testing NODE_ENV=testing vp test --coverage",

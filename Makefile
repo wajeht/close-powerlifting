@@ -2,10 +2,7 @@ DC := docker compose -f docker-compose.dev.yml
 EXEC := $(DC) exec close-powerlifting
 
 .PHONY: help up up-d down restart log shell test test-watch test-coverage \
-	lint format typecheck check snapshot-build snapshot-download \
-	snapshot-publish push clean
-
-SNAPSHOT_TAG ?= snapshot-latest
+	lint format typecheck check snapshot-build push clean
 
 help:
 	@echo "Usage: make [target]"
@@ -29,11 +26,7 @@ help:
 	@echo "  typecheck        Run TypeScript type checking"
 	@echo "  check            Run lint + format + typecheck"
 	@echo ""
-	@echo "Snapshot (data lives in the snapshot-latest GitHub Release, not git):"
-	@echo "  snapshot-download  Fetch the latest snapshot assets from the release"
-	@echo "  snapshot-build     Rebuild the SQLite snapshot locally from OPL's CSV"
-	@echo "  snapshot-publish   Build + upload as snapshot-latest release assets (gh CLI)"
-	@echo ""
+	@echo "  snapshot-build   Build SQLite from the upstream OpenPowerlifting CSV"
 	@echo "Deployment:"
 	@echo "  push             Test + lint + format + commit + push"
 	@echo "  clean            Remove all containers and volumes"
@@ -89,28 +82,6 @@ check:
 
 snapshot-build:
 	@npm run database:build
-
-snapshot-download:
-	@npm run snapshot:download
-
-snapshot-publish:
-	@command -v gh >/dev/null 2>&1 || { \
-		echo ""; \
-		echo "gh CLI is not installed."; \
-		echo "  brew install gh"; \
-		echo "  gh auth login"; \
-		echo ""; \
-		exit 1; \
-	}
-	@$(MAKE) snapshot-build
-	@BUILT=$$(node -e "const Database=require('better-sqlite3'); const db=new Database('src/data/snapshot/close-powerlifting.sqlite',{readonly:true}); console.log(db.prepare(\"SELECT value FROM metadata WHERE key = 'built_at'\").get().value); db.close();"); \
-	gzip -kf src/data/snapshot/close-powerlifting.sqlite; \
-	echo "Publishing snapshot-latest release..."; \
-	gh release delete $(SNAPSHOT_TAG) --yes --cleanup-tag 2>/dev/null || true; \
-	gh release create $(SNAPSHOT_TAG) \
-		--title "OPL SQLite snapshot ($$BUILT)" \
-		--notes "Manual publish via Makefile. See the metadata table for counts." \
-		src/data/snapshot/close-powerlifting.sqlite.gz
 
 # === Deployment ===
 

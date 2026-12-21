@@ -23,3 +23,8 @@ npm-debug.log*
 *.temp
 .claude
 .gains
+.forgejo
+.env*
+src/data/snapshot
+public/css/style.css
+public/css/style.css.br

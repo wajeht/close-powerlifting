@@ -4,7 +4,7 @@
 
 - Node.js >= 26.x (use [fnm](https://github.com/Schniz/fnm) or [nvm](https://github.com/nvm-sh/nvm))
 - npm
-- Git LFS is **not** required — the OPL snapshot lives in a GitHub Release, not in the repo
+- Enough free space for the OpenPowerlifting CSV and SQLite database
 - Docker (optional, for containerised development)
 
 ## Setup
@@ -28,13 +28,13 @@ Install dependencies:
 npm install
 ```
 
-Fetch the latest pre-built SQLite snapshot from the GitHub Release:
+Build the local SQLite snapshot before starting the server.
 
 ```bash
-npm run snapshot:download
+npm run database:build
 ```
 
-This downloads the compressed release asset and expands `close-powerlifting.sqlite` into `src/data/snapshot/`. The server opens this database at boot — without it, `npm run dev` will refuse to start.
+The builder downloads the upstream CSV and writes `src/data/snapshot/close-powerlifting.sqlite`.
 
 ## Environment Variables
 
@@ -72,21 +72,9 @@ The HTTP server starts immediately but `GET /healthz` returns 503 until the SQLi
 
 ## Snapshot
 
-The OPL dataset is rebuilt weekly by `.github/workflows/update-data.yml` and published as a compressed GitHub Release asset (`snapshot-latest`). After publishing, the workflow calls the reusable CI workflow to build and deploy a new image. The Docker build uses a per-run cache-bust value when downloading and expanding the SQLite asset, so production containers always ship with the newly published data baked in.
+Each Docker build creates a fresh SQLite snapshot from OpenPowerlifting. Forgejo checks the build on Saturdays at 12:00 UTC. A push to main stores the image in the private registry. Deployments are paused.
 
-Schema version 4 requires rebuilding from the upstream CSV. It preserves `84`
-versus `84+` classes, combines repeated non-ASCII athlete names into stable
-profiles, and excludes unsuccessful lifts from records. Old snapshots cannot be
-migrated because they already lost the class boundary distinction. Run
-`npm run database:build`, or `npm run snapshot:download` (which rebuilds locally
-when the release schema is incompatible). Previously generated `anon<row>`
-profile URLs are replaced by stable `anon-<hash>` usernames after rebuilding.
-
-| Task                          | Command                     | Notes                                                                           |
-| ----------------------------- | --------------------------- | ------------------------------------------------------------------------------- |
-| Pull the published snapshot   | `npm run snapshot:download` | Use this for local dev. `make snapshot-download` works too (same script).       |
-| Rebuild locally from upstream | `make snapshot-build`       | Downloads the latest OPL bulk CSV, normalises, writes the SQLite database.      |
-| Publish a fresh release       | `make snapshot-publish`     | Builds + uploads to GitHub Releases via the `gh` CLI. Requires `gh auth login`. |
+Run `make snapshot-build` to refresh local data after a schema change. The database stays out of Git.
 
 ## Testing
 
@@ -145,5 +133,5 @@ npm run start
 
 - **Port 80 permission denied**: change `APP_PORT` in `.env` to a higher port (e.g. 3000), or run with `sudo`.
 - **Node version mismatch**: `fnm use 26` or `nvm use 26`.
-- **Boot fails with "SQLite snapshot not found"**: run `npm run snapshot:download` (or `make snapshot-build` to rebuild from the upstream CSV).
+- **Boot fails with "SQLite snapshot not found"**: run `make snapshot-build`.
 - **`/healthz` returns 503**: the SQLite snapshot is not open yet. Check the logs for `database ready`.
