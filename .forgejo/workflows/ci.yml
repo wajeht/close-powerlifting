@@ -37,7 +37,7 @@ jobs:
 
   image:
     needs: check
-    uses: wajeht/docker-cd-deploy-workflow/.forgejo/workflows/image.yml@993fd3f24759f6d3745f1f7a0c618522919cf58c
+    uses: wajeht/docker-cd-deploy-workflow/.forgejo/workflows/image.yml@dda47b91d93da3f12d71f0ee710a7f4ec99373b2
     with:
       publish: ${{ forgejo.event_name == 'push' && forgejo.ref == 'refs/heads/main' }}
     secrets:
