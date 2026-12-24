@@ -22,6 +22,7 @@
     "update:deps": "npx npm-check -u",
     "check:deps": "npx depcheck",
     "rebuild:native": "npm rebuild sharp better-sqlite3 --ignore-scripts=false",
+    "audit:signatures": "npm audit signatures",
     "database:build": "vpx ./scripts/build-database.ts",
     "snapshot:build": "npm run database:build",
     "test:watch": "APP_ENV=testing NODE_ENV=testing NODE_NO_WARNINGS=1 vp test watch",

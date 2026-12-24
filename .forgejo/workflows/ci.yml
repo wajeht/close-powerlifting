@@ -7,33 +7,12 @@ on:
   schedule:
     - cron: "0 12 * * 6"
 
-env:
-  APP_PORT: "80"
-  APP_ENV: testing
-  APP_DOMAIN: localhost
-
 jobs:
   check:
     name: Test
-    runs-on: walker
-    timeout-minutes: 30
-    container:
-      image: node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be
-    steps:
-      - name: Check out the exact commit
-        run: |
-          test ! -S /var/run/docker.sock
-          git init -q
-          git remote add origin "$FORGEJO_SERVER_URL/$FORGEJO_REPOSITORY.git"
-          git -c credential.helper='!f() { echo username=x-access-token; echo "password=$FORGEJO_TOKEN"; }; f' \
-            fetch --depth=1 origin "$FORGEJO_SHA"
-          git checkout --detach FETCH_HEAD
-      - run: npm install --global npm@11.17.0
-      - run: npm ci
-      - run: npm run rebuild:native
-      - run: npm run check
-      - run: npm audit signatures
-      - run: npm run test:ci
+    uses: wajeht/workflows/.forgejo/workflows/node.yml@62250772aee39dfcd69134b190e52f2dc2eb812a
+    with:
+      scripts: rebuild:native check audit:signatures test:ci
 
   image:
     needs: check
