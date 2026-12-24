@@ -66,7 +66,7 @@ bun run dev:api
 Or with Docker:
 
 ```bash
-docker compose -f docker-compose.dev.yml up
+docker compose up
 ```
 
 Access the app at <http://localhost:80>.

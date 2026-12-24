@@ -16,6 +16,12 @@ FROM bun AS dependencies
 COPY package.json bun.lock bunfig.toml ./
 RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
 
+# Local development only. compose.yaml targets this stage and mounts the source over /app.
+FROM dependencies AS dev
+EXPOSE 80
+HEALTHCHECK CMD ["bun", "-e", "process.exit((await fetch(`http://127.0.0.1:${Bun.env.APP_PORT || 80}/healthz`)).ok ? 0 : 1)"]
+CMD ["bun", "run", "dev"]
+
 FROM dependencies AS build
 COPY tsconfig.json ./
 COPY scripts/build-css.ts ./scripts/

@@ -11,7 +11,7 @@ docs
 *.md
 .github
 Dockerfile*
-docker-compose*.yml
+compose*.yaml
 .DS_Store
 Thumbs.db
 *.log

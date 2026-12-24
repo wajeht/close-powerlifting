@@ -1,4 +1,4 @@
-DC := docker compose -f docker-compose.dev.yml
+DC := docker compose
 EXEC := $(DC) exec close-powerlifting
 
 .PHONY: help up up-d down restart log shell test test-watch test-coverage \
@@ -29,7 +29,7 @@ help:
 	@echo "  snapshot-build   Build SQLite from the upstream OpenPowerlifting CSV"
 	@echo "Deployment:"
 	@echo "  push             Test + lint + format + commit + push"
-	@echo "  clean            Remove all containers and volumes"
+	@echo "  clean            Remove this project's containers, images and volumes"
 
 # === Development ===
 
@@ -93,6 +93,3 @@ push:
 
 clean:
 	@$(DC) down --rmi all --volumes --remove-orphans
-	@docker system prune -a -f
-	@docker volume prune -f
-	@docker network prune -f
