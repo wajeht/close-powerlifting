@@ -1,9 +1,13 @@
 import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 
-import type { AppContext } from "../../../context";
-import type { Units } from "../../../utils/helpers";
-import { errorContent, jsonContent, paginatedDataResponse, successResponse } from "../api.schemas";
+import type { AppContext } from "../../../context.ts";
+import {
+  errorContent,
+  jsonContent,
+  paginatedDataResponse,
+  successResponse,
+} from "../api.schemas.ts";
 import {
   CompareData,
   PersonalBests,
@@ -16,11 +20,9 @@ import {
   getUserQueryValidation,
   getUsersValidation,
   userUnitsQueryValidation,
-} from "./users.schema";
-import { createUsersService } from "./users.service";
+} from "./users.schema.ts";
 
-export function createUsersRouter(context: AppContext) {
-  const service = createUsersService(context.store);
+export function createUsersRoutes({ users }: Pick<AppContext, "users">) {
   const app = new OpenAPIHono();
 
   app.openapi(
@@ -39,9 +41,9 @@ export function createUsersRouter(context: AppContext) {
       tags: ["Users"],
       summary: "List lifters (paginated, optional case-insensitive ?search=)",
     }),
-    async (c) => {
+    (c) => {
       const query = c.req.valid("query");
-      const { data, pagination } = await service.listLifters(query);
+      const { data, pagination } = users.listLifters(query);
       return c.json(
         {
           status: "success" as const,
@@ -72,9 +74,9 @@ export function createUsersRouter(context: AppContext) {
       tags: ["Users"],
       summary: "Compare two athletes side-by-side",
     }),
-    async (c) => {
+    (c) => {
       const query = c.req.valid("query");
-      const result = await service.compare(query);
+      const result = users.compare(query);
       if (!result.found) {
         const missing = result.missing === "a" ? query.a : query.b;
         throw new HTTPException(404, { message: `Lifter "${missing}" not found` });
@@ -109,10 +111,10 @@ export function createUsersRouter(context: AppContext) {
       tags: ["Users"],
       summary: "Get an athlete's competition progression over time",
     }),
-    async (c) => {
+    (c) => {
       const { username } = c.req.valid("param");
       const { units = "lbs" } = c.req.valid("query");
-      const data = await service.getProgression(username, units as Units);
+      const data = users.getProgression(username, units);
       if (data == null) throw new HTTPException(404, { message: `Lifter "${username}" not found` });
       return c.json(
         {
@@ -141,10 +143,10 @@ export function createUsersRouter(context: AppContext) {
       tags: ["Users"],
       summary: "Get an athlete's personal bests grouped by equipment",
     }),
-    async (c) => {
+    (c) => {
       const { username } = c.req.valid("param");
       const { units = "lbs" } = c.req.valid("query");
-      const data = await service.getPersonalBests(username, units as Units);
+      const data = users.getPersonalBests(username, units);
       if (data == null) throw new HTTPException(404, { message: `Lifter "${username}" not found` });
       return c.json(
         {
@@ -170,9 +172,9 @@ export function createUsersRouter(context: AppContext) {
       tags: ["Users"],
       summary: "Get an athlete's global ranking",
     }),
-    async (c) => {
+    (c) => {
       const { username } = c.req.valid("param");
-      const data = await service.getRank(username);
+      const data = users.getRank(username);
       if (data == null) throw new HTTPException(404, { message: `Lifter "${username}" not found` });
       return c.json(
         {
@@ -205,10 +207,10 @@ export function createUsersRouter(context: AppContext) {
       tags: ["Users"],
       summary: "Get athlete profile by username",
     }),
-    async (c) => {
+    (c) => {
       const { username } = c.req.valid("param");
       const query = c.req.valid("query");
-      const data = await service.getUser(username, query);
+      const data = users.getUser(username, query);
       if (data == null) throw new HTTPException(404, { message: `Lifter "${username}" not found` });
       return c.json(
         {

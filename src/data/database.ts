@@ -1,10 +1,7 @@
-import fs from "node:fs";
+import { Database } from "bun:sqlite";
+import { existsSync } from "fs";
 
-import type Database from "better-sqlite3";
-import createKnex, { type Knex } from "knex";
-
-import type { LoggerType } from "../utils/logger";
-import { DATABASE_FILE, DATABASE_SCHEMA_VERSION } from "./database-files";
+import { DATABASE_SCHEMA_VERSION } from "./database-files.ts";
 
 export interface SnapshotMetadata {
   schemaVersion: number;
@@ -17,129 +14,45 @@ export interface SnapshotMetadata {
   records: number;
 }
 
-export interface DatabaseState {
-  db: Knex;
-  metadata: SnapshotMetadata;
-  hasBroadRankingCounts?: boolean;
-}
+export function openSnapshot(filename: string) {
+  if (!existsSync(filename))
+    throw new Error(`SQLite snapshot ${filename} not found. Run \`bun run database:build\`.`);
 
-export interface LoadResult {
-  durationMs: number;
-  sourceLastModified: string | null;
-  rowCount: number;
-}
-
-export interface DataStoreType {
-  load: () => Promise<LoadResult>;
-  get: () => DatabaseState;
-  tryGet: () => DatabaseState | null;
-  set: (next: DatabaseState) => void;
-  reset: () => void;
-}
-
-export function createDataStore(logger: LoggerType): DataStoreType {
-  let state: DatabaseState | null = null;
-
-  async function load(): Promise<LoadResult> {
-    const startedAt = Date.now();
-    if (!fs.existsSync(DATABASE_FILE)) {
+  const client = new Database(filename, { readonly: true, strict: true });
+  try {
+    client.exec("PRAGMA mmap_size = 1073741824; PRAGMA cache_size = -16000;");
+    const metadata = readMetadata(client);
+    if (metadata.schemaVersion !== DATABASE_SCHEMA_VERSION)
       throw new Error(
-        "SQLite snapshot not found. Run `npm run database:build` locally, " +
-          "or download the published close-powerlifting.sqlite release asset.",
+        `SQLite snapshot schema ${metadata.schemaVersion} is not supported; expected ${DATABASE_SCHEMA_VERSION}`,
       );
-    }
-
-    const db = createDatabaseClient(DATABASE_FILE, true);
-    try {
-      const snapshot = await readSnapshot(db);
-      const { metadata } = snapshot;
-      if (metadata.schemaVersion !== DATABASE_SCHEMA_VERSION) {
-        throw new Error(
-          `SQLite snapshot schema ${metadata.schemaVersion} is not supported; expected ${DATABASE_SCHEMA_VERSION}`,
-        );
-      }
-
-      state = { db, ...snapshot };
-      const durationMs = Date.now() - startedAt;
-      logger.info(
-        `database ready: ${metadata.lifters} lifters, ${metadata.meets} meets, ${metadata.entries} entries in ${durationMs}ms (source last-modified=${metadata.sourceLastModified ?? "unknown"}, built ${metadata.builtAt})`,
-      );
-      return {
-        durationMs,
-        sourceLastModified: metadata.sourceLastModified,
-        rowCount: metadata.entries,
-      };
-    } catch (error) {
-      await db.destroy();
-      throw error;
-    }
+    return { client, metadata, hasBroadRankingCounts: hasTable(client, "broad_ranking_counts") };
+  } catch (error) {
+    client.close();
+    throw error;
   }
-
-  function get(): DatabaseState {
-    if (state == null) {
-      throw new Error("SQLite snapshot not ready - boot has not opened the database");
-    }
-    return state;
-  }
-
-  function tryGet(): DatabaseState | null {
-    return state;
-  }
-
-  function set(next: DatabaseState): void {
-    void state?.db.destroy().catch(() => undefined);
-    state = next;
-  }
-
-  function reset(): void {
-    void state?.db.destroy().catch(() => undefined);
-    state = null;
-  }
-
-  return { load, get, tryGet, set, reset };
 }
 
-export function createDatabaseClient(filename: string, readonly: boolean): Knex {
-  return createKnex({
-    client: "better-sqlite3",
-    connection: {
-      filename,
-      options: { readonly },
-    },
-    pool: {
-      min: 1,
-      max: 1,
-      afterCreate(
-        database: Database.Database,
-        done: (error: Error | null, connection: Database.Database) => void,
-      ) {
-        if (readonly) database.pragma("mmap_size = 1073741824");
-        done(null, database);
-      },
-    },
-    useNullAsDefault: true,
-  });
+export type Snapshot = ReturnType<typeof openSnapshot>;
+
+function hasTable(client: Database, name: string): boolean {
+  return (
+    client.query("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) != null
+  );
 }
 
-async function readSnapshot(db: Knex): Promise<Omit<DatabaseState, "db">> {
-  const rows = await db.raw<{ key: string; value: string; has_broad_counts: number }[]>(`
-    SELECT key, value, EXISTS (
-      SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'broad_ranking_counts'
-    ) AS has_broad_counts FROM metadata
-  `);
-  const values = new Map(rows.map((row) => [row.key, row.value]));
+function readMetadata(client: Database): SnapshotMetadata {
+  const rows = client.query<{ key: string; value: string }, []>("SELECT key, value FROM metadata");
+  const values = new Map(rows.all().map((row) => [row.key, row.value]));
   return {
-    hasBroadRankingCounts: rows[0]?.has_broad_counts === 1,
-    metadata: {
-      schemaVersion: numberMetadata(values, "schema_version"),
-      sourceLastModified: nullableMetadata(values, "source_last_modified"),
-      builtAt: stringMetadata(values, "built_at"),
-      lifters: numberMetadata(values, "lifters"),
-      meets: numberMetadata(values, "meets"),
-      entries: numberMetadata(values, "entries"),
-      federations: numberMetadata(values, "federations"),
-      records: numberMetadata(values, "records"),
-    },
+    schemaVersion: numberMetadata(values, "schema_version"),
+    sourceLastModified: nullableMetadata(values, "source_last_modified"),
+    builtAt: stringMetadata(values, "built_at"),
+    lifters: numberMetadata(values, "lifters"),
+    meets: numberMetadata(values, "meets"),
+    entries: numberMetadata(values, "entries"),
+    federations: numberMetadata(values, "federations"),
+    records: numberMetadata(values, "records"),
   };
 }
 

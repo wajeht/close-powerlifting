@@ -7,79 +7,45 @@
   ],
   "license": "MIT",
   "author": "wajeht",
-  "main": "dist/src/server.js",
+  "type": "module",
   "scripts": {
-    "start": "export APP_ENV=production && node --no-warnings ./dist/src/server.js",
-    "dev": "concurrently --kill-others --names \"HONO,TAILWIND\" -c \"bgGreen.black,bgCyan.black\" \"npm run dev:api\" \"npm run dev:tailwind\"",
-    "dev:api": "export APP_ENV=development && exec vpx --watch --no-warnings --clear-screen=false ./src/server.ts",
-    "dev:tailwind": "rm -f ./public/css/style.css.br && npx @tailwindcss/cli -i ./public/css/tailwind.css -o ./public/css/style.css --watch",
-    "build": "npm run build:tailwind:minify && npm run build:server",
-    "build:prod": "npm run build && npm run minify",
-    "build:server": "rm -rf ./dist && tsgo",
-    "build:tailwind": "rm -f ./public/css/style.css ./public/css/style.css.br && npx @tailwindcss/cli -i ./public/css/tailwind.css -o ./public/css/style.css",
-    "build:tailwind:minify": "rm -f ./public/css/style.css ./public/css/style.css.br && npx @tailwindcss/cli -i ./public/css/tailwind.css -o ./public/css/style.css --minify",
-    "minify": "vpx scripts/minify.ts",
-    "update:deps": "npx npm-check -u",
-    "check:deps": "npx depcheck",
-    "rebuild:native": "npm rebuild sharp better-sqlite3 --ignore-scripts=false",
-    "audit:signatures": "npm audit signatures",
-    "database:build": "vpx ./scripts/build-database.ts",
-    "snapshot:build": "npm run database:build",
-    "test:watch": "APP_ENV=testing NODE_ENV=testing NODE_NO_WARNINGS=1 vp test watch",
-    "test": "APP_ENV=testing NODE_ENV=testing NODE_NO_WARNINGS=1 vp test",
-    "test:coverage": "APP_ENV=testing NODE_ENV=testing vp test --coverage",
-    "test:ci": "APP_ENV=testing NODE_ENV=testing vp test --coverage.enabled --coverage.reporter='text-summary'",
-    "check": "vp check",
-    "check:fix": "vp check --fix",
-    "format": "vp fmt --write .",
-    "lint": "vp lint --fix .",
-    "rmds": "find . -name '.DS_Store' -delete",
-    "generate:og": "vpx ./scripts/generate-og-image.ts",
-    "optimize:images": "vpx ./scripts/optimize-images.ts",
-    "prepare": "vp config && [ -z \"$CI\" ] && vp config || true"
+    "dev": "bun run --parallel dev:api dev:css",
+    "dev:api": "APP_ENV=development bun --watch --no-clear-screen src/index.ts",
+    "dev:css": "bun scripts/build-css.ts --watch",
+    "build": "bun run build:server && bun run build:css",
+    "build:server": "bun compile src/index.ts --compile-autoload-dotenv --outfile dist/server",
+    "build:css": "bun scripts/build-css.ts",
+    "start": "APP_ENV=production ./dist/server",
+    "database:build": "bun scripts/build-database.ts",
+    "generate:og": "bun scripts/generate-og-image.ts",
+    "optimize:images": "bun scripts/optimize-images.ts",
+    "typecheck": "bun check --no-script",
+    "lint": "bun lint",
+    "lint:fix": "bun lint --fix",
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
+    "test": "bun test",
+    "test:watch": "bun test --watch",
+    "test:coverage": "bun test --coverage",
+    "check": "bun run typecheck && bun run lint && bun run format:check && bun test",
+    "audit": "bun audit --audit-level=moderate",
+    "update:deps": "bun update --interactive --latest",
+    "prepare": "git config core.hooksPath .githooks"
   },
   "dependencies": {
-    "@hono/node-server": "2.1.13",
+    "@hono/bun": "1.0.3",
     "@hono/swagger-ui": "0.6.4",
     "@hono/zod-openapi": "1.6.5",
-    "better-sqlite3": "13.2.0",
     "hono": "5.0.3",
-    "knex": "3.3.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/cli": "4.3.5",
-    "@types/better-sqlite3": "9.6.0",
-    "@types/html-minifier-terser": "7.0.2",
-    "@types/node": "26.6.12",
-    "@types/unzipper": "0.10.11",
-    "@typescript/native-preview": "7.0.0-dev.20260707.2",
-    "@vitest/coverage-v8": "5.1.2",
-    "concurrently": "10.1.0",
-    "html-minifier-terser": "7.2.0",
-    "satori": "0.67.1",
-    "sharp": "0.35.6",
-    "tailwindcss": "4.3.5",
-    "terser": "5.51.4",
-    "unzipper": "0.12.5",
-    "vite-plus": "1.11.1",
-    "vitest": "5.1.2"
-  },
-  "overrides": {
-    "satori": {
-      "fflate": "0.8.4"
-    },
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
-    "vitest": "5.1.2"
-  },
-  "devEngines": {
-    "packageManager": {
-      "name": "npm",
-      "version": "^11.17.0",
-      "onFail": "error"
-    }
+    "@types/bun": "1.5.0",
+    "bun-plugin-tailwind": "0.1.2",
+    "tailwindcss": "4.3.5"
   },
   "engines": {
-    "node": ">=26.1.0"
-  }
+    "bun": "1.5.0"
+  },
+  "packageManager": "bun@1.5.0"
 }

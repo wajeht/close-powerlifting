@@ -1,4 +1,4 @@
-import type { Entry, Equipment, EquipmentGroup, RankMetric, RecordCategory, Sex } from "./types";
+import type { Entry, Equipment, EquipmentGroup, RankMetric, RecordCategory, Sex } from "./types.ts";
 
 export interface RankingMetricDefinition {
   metric: RankMetric;

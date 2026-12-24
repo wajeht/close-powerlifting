@@ -1,16 +1,16 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { Database } from "bun:sqlite";
+import { vi } from "bun:test";
+import { mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 
-import Database from "better-sqlite3";
-
-import type { AppContext } from "../context";
-import { createContext, resetContext } from "../context";
-import { createDatabaseClient, type SnapshotMetadata } from "../data/database";
-import { DATABASE_SCHEMA_VERSION } from "../data/database-files";
-import { countRows, createDerivedTables } from "../data/materialized-tables";
-import { nameToSlug, usernameFor } from "../data/csv-normalization";
-import type { Entry, Lifter, Meet } from "../data/types";
+import { serverConfig, type ServerConfig } from "../config.ts";
+import { createContext, type AppContext } from "../context.ts";
+import type { SnapshotMetadata } from "../data/database.ts";
+import { DATABASE_SCHEMA_VERSION } from "../data/database-files.ts";
+import { countRows, createDerivedTables } from "../data/materialized-tables.ts";
+import { nameToSlug, usernameFor } from "../data/csv-normalization.ts";
+import type { Entry, Lifter, Meet } from "../data/types.ts";
 
 interface FixtureData {
   lifters: Lifter[];
@@ -18,6 +18,24 @@ interface FixtureData {
   entries: Entry[];
   sourceLastModified: string | null;
   builtAt: string;
+}
+
+// Snapshots are read-only, so tests share one database file per fixture.
+const directory = mkdtempSync(join(tmpdir(), "close-powerlifting-"));
+const databaseFiles = new Map<string, string>();
+const contexts = new Set<AppContext>();
+
+export function closeTestContexts(): void {
+  for (const context of contexts) context.close();
+  contexts.clear();
+}
+
+export function removeFixtures(): void {
+  rmSync(directory, { recursive: true, force: true });
+}
+
+export function createTestLogger() {
+  return { info: vi.fn(), warn: vi.fn(), error: vi.fn(), box: vi.fn(), setLevel: vi.fn() };
 }
 
 function makeFixtureData(): FixtureData {
@@ -247,11 +265,19 @@ function makeFixtureData(): FixtureData {
   };
 }
 
-export function createTestContext(): AppContext {
-  return createFixtureContext(makeFixtureData());
+export function createTestContext(config: Partial<ServerConfig> = {}): AppContext {
+  return createFixtureContext("default", makeFixtureData, config);
 }
 
 export function createBroadRankingTestContext(): AppContext {
+  return createFixtureContext("broad-ranking", makeBroadRankingFixtureData);
+}
+
+export function createWeightClassTestContext(): AppContext {
+  return createFixtureContext("weight-class", makeWeightClassFixtureData);
+}
+
+function makeBroadRankingFixtureData(): FixtureData {
   const data = makeFixtureData();
   const tiedEntry = {
     lifterId: 0,
@@ -280,10 +306,10 @@ export function createBroadRankingTestContext(): AppContext {
     );
   }
 
-  return createFixtureContext(data);
+  return data;
 }
 
-export function createWeightClassTestContext(): AppContext {
+function makeWeightClassFixtureData(): FixtureData {
   const data = makeFixtureData();
   const entries: Entry[] = [];
   for (const entry of data.entries) {
@@ -296,38 +322,39 @@ export function createWeightClassTestContext(): AppContext {
           : entry.weightClassOver,
     });
   }
-  return createFixtureContext({ ...data, entries });
+  return { ...data, entries };
 }
 
-function createFixtureContext(data: FixtureData): AppContext {
-  resetContext();
-  const context = createContext();
-  const { databaseFile, metadata } = writeFixtureDatabase(data);
-  context.store.set({
-    db: createDatabaseClient(databaseFile, false),
-    metadata,
-    hasBroadRankingCounts: true,
+function createFixtureContext(
+  name: string,
+  makeData: () => FixtureData,
+  config: Partial<ServerConfig> = {},
+): AppContext {
+  let databaseFile = databaseFiles.get(name);
+  if (databaseFile == null) {
+    databaseFile = join(directory, `${name}.sqlite`);
+    writeFixtureDatabase(databaseFile, makeData());
+    databaseFiles.set(name, databaseFile);
+  }
+  const context = createContext({
+    config: serverConfig.parse({ APP_ENV: "testing", DATABASE_FILE: databaseFile, ...config }),
+    logger: createTestLogger(),
   });
+  contexts.add(context);
   return context;
 }
 
-function writeFixtureDatabase(data: FixtureData): {
-  databaseFile: string;
-  metadata: SnapshotMetadata;
-} {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "close-powerlifting-test-"));
-  const file = path.join(dir, "fixture.sqlite");
-  const db = new Database(file);
+function writeFixtureDatabase(databaseFile: string, data: FixtureData): void {
+  const db = new Database(databaseFile);
   try {
     createFixtureSchema(db);
-    const metadata = insertFixtureData(db, data);
-    return { databaseFile: file, metadata };
+    insertFixtureData(db, data);
   } finally {
-    db.close();
+    db.close(true);
   }
 }
 
-function createFixtureSchema(db: Database.Database): void {
+function createFixtureSchema(db: Database): void {
   db.exec(`
     CREATE TABLE metadata (
       key TEXT PRIMARY KEY,
@@ -395,11 +422,14 @@ function createFixtureSchema(db: Database.Database): void {
       glossbrenner REAL,
       goodlift REAL
     );
+
+    CREATE INDEX idx_entries_lifter_id ON entries(lifter_id);
+    CREATE INDEX idx_entries_dots ON entries(dots);
+    CREATE INDEX idx_entries_total ON entries(total_kg);
   `);
 }
 
-function insertFixtureData(db: Database.Database, data: FixtureData): SnapshotMetadata {
-  let metadata: SnapshotMetadata | null = null;
+function insertFixtureData(db: Database, data: FixtureData): void {
   db.exec("BEGIN");
   try {
     insertLifters(db, data.lifters);
@@ -407,7 +437,7 @@ function insertFixtureData(db: Database.Database, data: FixtureData): SnapshotMe
     insertEntries(db, data.entries);
     createDerivedTables(db);
 
-    metadata = {
+    const metadata: SnapshotMetadata = {
       schemaVersion: DATABASE_SCHEMA_VERSION,
       sourceLastModified: data.sourceLastModified,
       builtAt: data.builtAt,
@@ -423,11 +453,10 @@ function insertFixtureData(db: Database.Database, data: FixtureData): SnapshotMe
     db.exec("ROLLBACK");
     throw error;
   }
-  return metadata;
 }
 
-function insertMetadata(db: Database.Database, metadata: SnapshotMetadata): void {
-  const insert = db.prepare("INSERT INTO metadata (key, value) VALUES (?, ?)");
+function insertMetadata(db: Database, metadata: SnapshotMetadata): void {
+  const insert = db.query("INSERT INTO metadata (key, value) VALUES (?, ?)");
   insert.run("schema_version", String(metadata.schemaVersion));
   insert.run("source_last_modified", metadata.sourceLastModified ?? "");
   insert.run("built_at", metadata.builtAt);
@@ -438,16 +467,16 @@ function insertMetadata(db: Database.Database, metadata: SnapshotMetadata): void
   insert.run("records", String(metadata.records));
 }
 
-function insertLifters(db: Database.Database, lifters: Lifter[]): void {
-  const insert = db.prepare("INSERT INTO lifters (id, username, name) VALUES (?, ?, ?)");
+function insertLifters(db: Database, lifters: Lifter[]): void {
+  const insert = db.query("INSERT INTO lifters (id, username, name) VALUES (?, ?, ?)");
   for (let i = 0; i < lifters.length; i++) {
     const lifter = lifters[i]!;
     insert.run(i, lifter.username, lifter.name);
   }
 }
 
-function insertMeets(db: Database.Database, meets: Meet[]): void {
-  const insert = db.prepare(`
+function insertMeets(db: Database, meets: Meet[]): void {
+  const insert = db.query(`
     INSERT INTO meets (
       id, path, federation, federation_slug, parent_federation, parent_federation_slug,
       date, meet_name, meet_country, meet_state, meet_town, ruleset, sanctioned
@@ -474,8 +503,8 @@ function insertMeets(db: Database.Database, meets: Meet[]): void {
   }
 }
 
-function insertEntries(db: Database.Database, entries: Entry[]): void {
-  const insert = db.prepare(`
+function insertEntries(db: Database, entries: Entry[]): void {
+  const insert = db.query(`
     INSERT INTO entries (
       id, lifter_id, meet_id, sex, age, age_class, division, lifter_country, lifter_state,
       event, equipment, tested, bodyweight_kg, weight_class_kg, weight_class_over,

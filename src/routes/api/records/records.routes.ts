@@ -1,18 +1,17 @@
 import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
 
-import type { AppContext } from "../../../context";
-import { errorContent, jsonContent, successResponse } from "../api.schemas";
+import type { AppContext } from "../../../context.ts";
+import { errorContent, jsonContent, successResponse } from "../api.schemas.ts";
 import {
   RecordsData,
   getRecordsByEquipmentParamValidation,
   getRecordsBySexOrWeightClassParamValidation,
   getRecordsByWeightClassSexParamValidation,
   getRecordsQueryValidation,
-} from "./records.schema";
-import { EQUIPMENT_GROUP_BY_QUERY, SEX_BY_QUERY, createRecordsService } from "./records.service";
+} from "./records.schema.ts";
+import { EQUIPMENT_GROUP_BY_QUERY, SEX_BY_QUERY } from "./records.service.ts";
 
-export function createRecordsRouter(context: AppContext) {
-  const service = createRecordsService(context.store);
+export function createRecordsRoutes({ records }: Pick<AppContext, "records">) {
   const app = new OpenAPIHono();
 
   app.openapi(
@@ -28,9 +27,9 @@ export function createRecordsRouter(context: AppContext) {
       tags: ["Records"],
       summary: "Get all powerlifting records",
     }),
-    async (c) => {
+    (c) => {
       const { age_class } = c.req.valid("query");
-      const data = await service.groupRecords({ ageClass: age_class ?? null });
+      const data = records.groupRecords({ ageClass: age_class ?? null });
       return c.json(
         {
           status: "success" as const,
@@ -59,10 +58,10 @@ export function createRecordsRouter(context: AppContext) {
       tags: ["Records"],
       summary: "Get records filtered by equipment, weight-class system, and sex",
     }),
-    async (c) => {
+    (c) => {
       const { equipment, sex } = c.req.valid("param");
       const { age_class } = c.req.valid("query");
-      const data = await service.groupRecords({
+      const data = records.groupRecords({
         equipmentGroup: EQUIPMENT_GROUP_BY_QUERY[equipment],
         sex: SEX_BY_QUERY[sex],
         ageClass: age_class ?? null,
@@ -94,12 +93,12 @@ export function createRecordsRouter(context: AppContext) {
       tags: ["Records"],
       summary: "Get records filtered by equipment and (sex or weight class)",
     }),
-    async (c) => {
+    (c) => {
       const { equipment, sex_or_weight_class } = c.req.valid("param");
       const { age_class } = c.req.valid("query");
       const equipmentGroup = EQUIPMENT_GROUP_BY_QUERY[equipment];
-      const resolved = service.resolveSexOrWeightClass(sex_or_weight_class);
-      const data = await service.groupRecords({
+      const resolved = records.resolveSexOrWeightClass(sex_or_weight_class);
+      const data = records.groupRecords({
         equipmentGroup,
         sex: resolved?.kind === "sex" ? resolved.value : undefined,
         weightClassKg: resolved?.kind === "weightClass" ? resolved.value : undefined,
@@ -133,10 +132,10 @@ export function createRecordsRouter(context: AppContext) {
       tags: ["Records"],
       summary: "Get records filtered by equipment type",
     }),
-    async (c) => {
+    (c) => {
       const { equipment } = c.req.valid("param");
       const { age_class } = c.req.valid("query");
-      const data = await service.groupRecords({
+      const data = records.groupRecords({
         equipmentGroup: EQUIPMENT_GROUP_BY_QUERY[equipment],
         ageClass: age_class ?? null,
       });

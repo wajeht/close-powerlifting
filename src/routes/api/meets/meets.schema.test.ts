@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "bun:test";
 
 import {
   getMeetHighlightsQueryValidation,
   getMeetParamValidation,
   getMeetQueryValidation,
   listMeetsQueryValidation,
-} from "./meets.schema";
+} from "./meets.schema.ts";
 
 describe("listMeetsQueryValidation", () => {
   it("accepts an empty query", () => {

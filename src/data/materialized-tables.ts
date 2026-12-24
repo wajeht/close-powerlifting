@@ -1,4 +1,4 @@
-import type { Database as DatabaseType } from "better-sqlite3";
+import type { Database } from "bun:sqlite";
 
 import {
   EQUIPMENT_GROUP_DEFINITIONS,
@@ -9,16 +9,20 @@ import {
   RECORD_SEXES,
   type RankingMetricDefinition,
   type RecordCategoryDefinition,
-} from "./leaderboard-definitions";
-import type { Entry, Equipment, EquipmentGroup, RecordCategory, Sex } from "./types";
+} from "./leaderboard-definitions.ts";
+import type { Entry, Equipment, EquipmentGroup, RecordCategory, Sex } from "./types.ts";
 
 type CountableTable = "federations" | "records";
-type EntryMetrics = [entryId: number, lifterId: number, ...values: Array<number | null>];
 
 const PRECOMPUTED_RANKING_METRIC = "dots";
 
 interface CountRow {
   count: number;
+}
+
+interface EntryMetricsRow extends Record<RankingMetricDefinition["field"], number | null> {
+  id: number;
+  lifter_id: number;
 }
 
 interface RecordSourceRow extends Record<RecordCategoryDefinition["field"], number | null> {
@@ -70,7 +74,7 @@ interface RankingFilter extends RankingFilterValues {
   rankedLifters: Uint8Array;
 }
 
-export function createDerivedTables(db: DatabaseType): void {
+export function createDerivedTables(db: Database): void {
   createFederationsTable(db);
   createLifterSearchTable(db);
   createLifterBestsTable(db);
@@ -80,7 +84,7 @@ export function createDerivedTables(db: DatabaseType): void {
   createRecordsTable(db);
 }
 
-function createFederationsTable(db: DatabaseType): void {
+function createFederationsTable(db: Database): void {
   db.exec(`
     CREATE TABLE federations AS
     SELECT
@@ -97,7 +101,7 @@ function createFederationsTable(db: DatabaseType): void {
   `);
 }
 
-function createLifterBestsTable(db: DatabaseType): void {
+function createLifterBestsTable(db: Database): void {
   db.exec(`
     CREATE TABLE lifter_bests (
       metric TEXT NOT NULL,
@@ -109,41 +113,38 @@ function createLifterBestsTable(db: DatabaseType): void {
   `);
 
   const lifterIds = db
-    .prepare<[], number>("SELECT DISTINCT lifter_id FROM entries ORDER BY lifter_id")
-    .pluck()
-    .all();
+    .query<{ lifter_id: number }, []>("SELECT DISTINCT lifter_id FROM entries ORDER BY lifter_id")
+    .all()
+    .map((row) => row.lifter_id);
   const offsets = new Map<number, number>();
   for (const [offset, lifterId] of lifterIds.entries()) {
     offsets.set(lifterId, offset);
   }
-  const bests = RANKING_METRIC_DEFINITIONS.map(({ metric }, index) => ({
+  const bests = RANKING_METRIC_DEFINITIONS.map(({ metric, field }) => ({
     metric,
-    column: index + 2,
+    field,
     entryIds: new Float64Array(lifterIds.length).fill(Number.NaN),
     values: new Float64Array(lifterIds.length),
   }));
   const fields = RANKING_METRIC_DEFINITIONS.map(({ field }) => field);
-  const entries = db
-    .prepare<[], EntryMetrics>(`
+  const entries = db.query<EntryMetricsRow, []>(`
     SELECT id, lifter_id, ${fields.join(", ")} FROM entries ORDER BY id
-  `)
-    .raw();
+  `);
 
   // Entry ID order keeps the first entry when values tie.
   for (const row of entries.iterate()) {
-    const [entryId, lifterId] = row;
-    const offset = offsets.get(lifterId);
-    if (offset == null) throw new Error(`Missing ranking offset for lifter ${lifterId}`);
-    for (const { column, entryIds, values } of bests) {
-      const value = row[column];
+    const offset = offsets.get(row.lifter_id);
+    if (offset == null) throw new Error(`Missing ranking offset for lifter ${row.lifter_id}`);
+    for (const { field, entryIds, values } of bests) {
+      const value = row[field];
       if (value != null && (Number.isNaN(entryIds[offset]) || value > (values[offset] ?? 0))) {
-        entryIds[offset] = entryId;
+        entryIds[offset] = row.id;
         values[offset] = value;
       }
     }
   }
 
-  const insert = db.prepare(`
+  const insert = db.query(`
     INSERT INTO lifter_bests (metric, lifter_id, entry_id, value, rank) VALUES (?, ?, ?, ?, ?)
   `);
   db.transaction(() => {
@@ -159,7 +160,7 @@ function createLifterBestsTable(db: DatabaseType): void {
       );
       let rank = 1;
       for (const offset of rankedOffsets) {
-        insert.run(metric, lifterIds[offset], entryIds[offset], values[offset], rank++);
+        insert.run(metric, lifterIds[offset]!, entryIds[offset]!, values[offset]!, rank++);
       }
     }
   })();
@@ -172,7 +173,7 @@ function createLifterBestsTable(db: DatabaseType): void {
   `);
 }
 
-function createLifterSearchTable(db: DatabaseType): void {
+function createLifterSearchTable(db: Database): void {
   db.exec(`
     CREATE VIRTUAL TABLE lifter_search USING fts5(
       username,
@@ -188,7 +189,7 @@ function createLifterSearchTable(db: DatabaseType): void {
   `);
 }
 
-function createMetricCountsTable(db: DatabaseType): void {
+function createMetricCountsTable(db: Database): void {
   db.exec(`
     CREATE TABLE metric_counts AS
     SELECT metric, COUNT(*) AS count
@@ -199,7 +200,7 @@ function createMetricCountsTable(db: DatabaseType): void {
   `);
 }
 
-function createBroadRankingCountsTable(db: DatabaseType): void {
+function createBroadRankingCountsTable(db: Database): void {
   const metrics = RANKING_METRIC_DEFINITIONS.map(({ metric }) => metric);
   const availability = RANKING_METRIC_DEFINITIONS.map(
     ({ field, metric }) => `MAX(${field} IS NOT NULL) AS ${metric}`,
@@ -232,7 +233,7 @@ function createBroadRankingCountsTable(db: DatabaseType): void {
   `);
 }
 
-function createRankingFilterBestsTable(db: DatabaseType): void {
+function createRankingFilterBestsTable(db: Database): void {
   db.exec(`
     CREATE TABLE ranking_filter_bests (
       metric TEXT NOT NULL,
@@ -262,9 +263,9 @@ function rankingMetricDefinition(metric: string): RankingMetricDefinition {
   throw new Error(`Unknown ranking metric: ${metric}`);
 }
 
-function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinition): void {
+function insertRankingFilterBests(db: Database, metric: RankingMetricDefinition): void {
   const lifterCount =
-    db.prepare<[], number | null>("SELECT MAX(lifter_id) FROM entries").pluck().get() ?? 0;
+    db.query<{ id: number | null }, []>("SELECT MAX(lifter_id) AS id FROM entries").get()?.id ?? 0;
   const equipmentKeys = new Map<string, string[]>();
   for (const { key, equipment } of RANKING_EQUIPMENT_DEFINITIONS) {
     for (const name of equipment) {
@@ -274,7 +275,7 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
   const sexKeys = new Map<string | null, string>(
     RANKING_SEX_DEFINITIONS.map(({ key, sex }) => [sex, key]),
   );
-  const entries = db.prepare<[], RankingSourceRow>(`
+  const entries = db.query<RankingSourceRow, []>(`
     SELECT id, lifter_id, equipment, sex, weight_class_kg, weight_class_over, age_class
     FROM entries
     WHERE ${metric.field} IS NOT NULL
@@ -291,7 +292,7 @@ function insertRankingFilterBests(db: DatabaseType, metric: RankingMetricDefinit
     }
   }
 
-  const insert = db.prepare(`
+  const insert = db.query(`
     INSERT INTO ranking_filter_bests (
       metric, equipment_key, sex_key, weight_class_kg, weight_class_over, age_class, entry_id, rank
     )
@@ -354,7 +355,7 @@ function addRankingEntry(
   filter.entryIds.push(entry.id);
 }
 
-function createRecordsTable(db: DatabaseType): void {
+function createRecordsTable(db: Database): void {
   db.exec(`
     CREATE TABLE records (
       category TEXT NOT NULL,
@@ -376,7 +377,7 @@ function createRecordsTable(db: DatabaseType): void {
   );
 }
 
-function insertRecords(db: DatabaseType): void {
+function insertRecords(db: Database): void {
   const categoriesByEvent = new Map<Entry["event"], RecordCategoryDefinition[]>();
   for (const category of RECORD_CATEGORY_DEFINITIONS) {
     for (const event of category.events) {
@@ -395,7 +396,7 @@ function insertRecords(db: DatabaseType): void {
 
   const sexPlaceholders = RECORD_SEXES.map(() => "?").join(", ");
   // One pass keeps only the top three in each partition. Entry ID order breaks ties.
-  const entries = db.prepare<Sex[], RecordSourceRow>(`
+  const entries = db.query<RecordSourceRow, Sex[]>(`
     SELECT id, sex, equipment, event, tested, age_class, weight_class_kg, weight_class_over,
       best3_squat_kg, best3_bench_kg, best3_deadlift_kg, total_kg
     FROM entries
@@ -414,7 +415,7 @@ function insertRecords(db: DatabaseType): void {
     }
   }
 
-  const insert = db.prepare(`
+  const insert = db.query(`
     INSERT INTO records (
       category, sex, equipment_group, age_class, weight_class_kg, weight_class_over, rank, entry_id, lift_value
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -490,8 +491,8 @@ function collectRecordPartition(
   }
 }
 
-export function countRows(db: DatabaseType, table: CountableTable): number {
-  const row = db.prepare<[], CountRow>(`SELECT COUNT(*) AS count FROM ${table}`).get();
+export function countRows(db: Database, table: CountableTable): number {
+  const row = db.query<CountRow, []>(`SELECT COUNT(*) AS count FROM ${table}`).get();
   if (row == null) {
     throw new Error(`Could not count rows in ${table}`);
   }

@@ -1,9 +1,7 @@
-import type { Knex } from "knex";
-
-import type { DataStoreType } from "../../../data/database";
-import { RECORD_CATEGORY_DEFINITIONS } from "../../../data/leaderboard-definitions";
-import type { EquipmentGroup, RecordCategory, Sex } from "../../../data/types";
-import { parseWeightClass } from "../../../data/weight-class";
+import { RECORD_CATEGORY_DEFINITIONS } from "../../../data/leaderboard-definitions.ts";
+import type { EquipmentGroup, Sex } from "../../../data/types.ts";
+import { parseWeightClass } from "../../../data/weight-class.ts";
+import type { createRecordsRepository, RecordRow, RecordsFilter } from "./records.repository.ts";
 
 export const EQUIPMENT_GROUP_BY_QUERY: Record<string, EquipmentGroup> = {
   raw: "raw",
@@ -21,38 +19,14 @@ export const SEX_BY_QUERY: Record<string, Sex> = {
   F: "F",
 };
 
-export interface RecordsFilter {
-  equipmentGroup?: EquipmentGroup;
-  sex?: Sex;
-  weightClassKg?: number;
-  weightClassOver?: boolean;
-  ageClass: string | null;
-}
-
-interface RecordRow {
-  category: RecordCategory;
-  sex: Sex;
-  equipment_group: EquipmentGroup;
-  weight_class_kg: number;
-  weight_class_over: number;
-  rank: number;
-  entry_id: number;
-  lift_value: number;
-  username: string;
-  name: string;
-  federation: string;
-  meet_path: string;
-  meet_name: string;
-  date: string;
-}
-
-export function createRecordsService(store: DataStoreType) {
-  async function groupRecords(filter: RecordsFilter) {
-    const { db } = store.get();
-    const rows = await getPrecomputedRecords(db, filter);
-
+export function createRecordsService({
+  repository,
+}: {
+  repository: ReturnType<typeof createRecordsRepository>;
+}) {
+  function groupRecords(filter: RecordsFilter) {
     const byCategoryAndGroup = new Map<string, RecordRow[]>();
-    for (const row of rows) {
+    for (const row of repository.list(filter)) {
       const key = `${row.category}::${row.sex}::${row.equipment_group}`;
       const list = byCategoryAndGroup.get(key);
       if (list == null) byCategoryAndGroup.set(key, [row]);
@@ -96,47 +70,6 @@ export function createRecordsService(store: DataStoreType) {
   }
 
   return { groupRecords, resolveSexOrWeightClass };
-}
-
-async function getPrecomputedRecords(db: Knex, filter: RecordsFilter): Promise<RecordRow[]> {
-  const query = db("records as r")
-    .join("entries as e", "e.id", "r.entry_id")
-    .join("lifters as l", "l.id", "e.lifter_id")
-    .join("meets as m", "m.id", "e.meet_id")
-    .select({
-      category: "r.category",
-      sex: "r.sex",
-      equipment_group: "r.equipment_group",
-      weight_class_kg: "r.weight_class_kg",
-      weight_class_over: "r.weight_class_over",
-      rank: "r.rank",
-      entry_id: "r.entry_id",
-      lift_value: "r.lift_value",
-      username: "l.username",
-      name: "l.name",
-      federation: "m.federation",
-      meet_path: "m.path",
-      meet_name: "m.meet_name",
-      date: "m.date",
-    });
-
-  if (filter.equipmentGroup != null) query.where("r.equipment_group", filter.equipmentGroup);
-  if (filter.sex != null) query.where("r.sex", filter.sex);
-  if (filter.weightClassKg != null) {
-    query.where("r.weight_class_kg", filter.weightClassKg);
-    query.where("r.weight_class_over", filter.weightClassOver ? 1 : 0);
-  }
-  if (filter.ageClass == null) query.whereNull("r.age_class");
-  else query.where("r.age_class", filter.ageClass);
-
-  return query.orderBy([
-    "r.category",
-    "r.sex",
-    "r.equipment_group",
-    "r.weight_class_kg",
-    "r.weight_class_over",
-    "r.rank",
-  ]);
 }
 
 function formatRecord(row: RecordRow) {

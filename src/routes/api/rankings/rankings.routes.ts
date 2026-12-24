@@ -1,22 +1,22 @@
-import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
+import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 
-import type { AppContext } from "../../../context";
+import type { AppContext } from "../../../context.ts";
 import {
   ValidationErrorResponseSchema,
   errorContent,
   jsonContent,
   paginatedResponse,
   successResponse,
-} from "../api.schemas";
+} from "../api.schemas.ts";
 import {
   RankingEntry,
   getFilteredRankingsParamValidation,
   getFilteredRankingsQueryValidation,
   getRankValidation,
   getRankingsValidation,
-} from "./rankings.schema";
-import { createRankingsService } from "./rankings.service";
+  type GetFilteredRankingsParamType,
+} from "./rankings.schema.ts";
 
 // The 6 cumulative-filter routes share an identical createRoute shape modulo
 // which path params they declare — keep this helper to avoid 6x duplication.
@@ -40,8 +40,7 @@ const filterRouteShape = (path: string, paramKeys: ReadonlyArray<string>) =>
       "Each athlete appears once, using their best entry within all path and query filters. Country matches the athlete's recorded country, case-insensitively. Omit tested to include both tested and untested entries.",
   });
 
-export function createRankingsRouter(context: AppContext) {
-  const service = createRankingsService(context.store);
+export function createRankingsRoutes({ rankings }: Pick<AppContext, "rankings">) {
   const app = new OpenAPIHono();
 
   app.openapi(
@@ -59,9 +58,9 @@ export function createRankingsRouter(context: AppContext) {
       description:
         "Combine any query filters independently. Each athlete appears once, using their best entry within the selected filters. Results default to descending DOTS. Example: /api/rankings?equipment=raw&sex=women&tested=true&country=USA&sort=by-total&units=kg. Existing /api/rankings/filter/... URLs remain supported.",
     }),
-    async (c) => {
+    (c) => {
       const query = c.req.valid("query");
-      const { data, pagination } = await service.getRankings(query);
+      const { data, pagination } = rankings.getRankings(query);
       return c.json(
         {
           status: "success" as const,
@@ -103,10 +102,10 @@ export function createRankingsRouter(context: AppContext) {
   ];
 
   for (const route of filterRoutes) {
-    app.openapi(route, async (c) => {
-      const params = c.req.valid("param") as z.infer<typeof getFilteredRankingsParamValidation>;
+    app.openapi(route, (c) => {
+      const params: GetFilteredRankingsParamType = c.req.valid("param");
       const query = c.req.valid("query");
-      const { data, pagination } = await service.getFilteredRankings(params, query);
+      const { data, pagination } = rankings.getFilteredRankings(params, query);
       return c.json(
         {
           status: "success" as const,
@@ -134,12 +133,12 @@ export function createRankingsRouter(context: AppContext) {
       tags: ["Rankings"],
       summary: "Get a single ranking by position",
     }),
-    async (c) => {
+    (c) => {
       const { rank: rawRank } = c.req.valid("param");
       const rank = parseInt(rawRank, 10);
-      const data = await service.getRank(rank);
+      const data = rankings.getRank(rank);
       if (data == null) {
-        const maxRank = await service.getMaxRank();
+        const maxRank = rankings.getMaxRank();
         throw new HTTPException(404, {
           message: `Rank ${rawRank} is out of range (max=${maxRank})`,
         });

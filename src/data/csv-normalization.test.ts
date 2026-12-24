@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "bun:test";
 
 import {
   REQUIRED_COLUMNS,
@@ -6,7 +6,7 @@ import {
   nameToSlug,
   normalizeRow,
   usernameFor,
-} from "./csv-normalization";
+} from "./csv-normalization.ts";
 
 // ---------- Normalization (CSV row → typed values) ----------
 

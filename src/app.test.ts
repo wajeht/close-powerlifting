@@ -1,34 +1,37 @@
-import { gunzipSync } from "node:zlib";
+import { gunzipSync } from "zlib";
 
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { compress } from "hono/compress";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "bun:test";
 
-import { createApp } from "./app";
-import { configuration } from "./configuration";
-import { createSnapshotResponseCache } from "./routes/api/snapshot-response-cache";
-import { createTestContext } from "./tests/fixtures";
-
-vi.mock("./configuration", async (importOriginal) => {
-  const original = await importOriginal<typeof import("./configuration")>();
-  return {
-    configuration: {
-      ...original.configuration,
-      app: {
-        ...original.configuration.app,
-        env: "production",
-        domain: "https://closepowerlifting.com/",
-      },
-    },
-  };
-});
+import { createApp } from "./app.ts";
+import { createSnapshotResponseCache } from "./routes/api/snapshot-response-cache.ts";
+import { createTestContext } from "./tests/fixtures.ts";
 
 let app: ReturnType<typeof createApp>;
 let context: ReturnType<typeof createTestContext>;
 
 beforeEach(() => {
-  context = createTestContext();
+  context = createTestContext({
+    APP_ENV: "production",
+    APP_DOMAIN: "closepowerlifting.com",
+  });
   app = createApp(context);
+});
+
+describe("link previews", () => {
+  it("should point to absolute URLs on the public domain", async () => {
+    const html = await (await app.request("/")).text();
+
+    for (const name of ["og", "twitter"]) {
+      expect(html).toContain(
+        `<meta property="${name}:url" content="https://closepowerlifting.com"/>`,
+      );
+      expect(html).toContain(
+        `<meta property="${name}:image" content="https://closepowerlifting.com/img/og.png"/>`,
+      );
+    }
+  });
 });
 
 describe("public browser access in production", () => {
@@ -38,7 +41,6 @@ describe("public browser access in production", () => {
     "https://closepowerlifting.com",
     "null",
   ])("should allow an anonymous API request from %s", async (origin) => {
-    expect(configuration.app.env).toBe("production");
     const response = await app.request("/api/rankings?per_page=1&units=kg", {
       headers: { Origin: origin },
     });
@@ -58,9 +60,8 @@ describe("public browser access in production", () => {
     expect((await response.json()).status).toBe("success");
   });
 
-  it("should reuse snapshot responses while keeping per-request headers and readiness", async () => {
-    const query = vi.fn();
-    context.store.get().db.on("query", query);
+  it("should reuse snapshot responses while keeping per-request headers", async () => {
+    const getRankings = vi.spyOn(context.rankings, "getRankings");
     const path = "/api/rankings?per_page=1";
     const [first, repeated] = await Promise.all([
       app.request(path),
@@ -72,23 +73,19 @@ describe("public browser access in production", () => {
     expect(repeated.headers.get("Access-Control-Allow-Origin")).toBe("*");
     expect(repeated.headers.get("X-Request-Id")).not.toBe(first.headers.get("X-Request-Id"));
     expect(repeated.headers.get("RateLimit-Remaining")).toBe("98");
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(getRankings).toHaveBeenCalledTimes(1);
 
     const warmed = await app.request(path);
     expect(await warmed.text()).toBe(body);
-    expect(query).toHaveBeenCalledTimes(2);
-
-    context.store.reset();
-    const unavailable = await app.request(path);
-    expect(unavailable.status).not.toBe(200);
+    expect(getRankings).toHaveBeenCalledTimes(1);
   });
 
   it("should reuse a large gzip response and respect weighted encoding preferences", async () => {
     const fixture = new Hono();
     const json = { data: "x".repeat(1024 * 1024) };
-    const handler = vi.fn((c: import("hono").Context) => c.json(json));
+    const handler = vi.fn((c: Context) => c.json(json));
     fixture.use(compress());
-    fixture.use("/api/*", createSnapshotResponseCache(context.store));
+    fixture.use("/api/*", createSnapshotResponseCache());
     fixture.get("/api/example", handler);
 
     const identity = await fixture.request("/api/example");
@@ -194,8 +191,8 @@ describe("public browser access in production", () => {
   });
 
   it("should let browsers read readiness errors", async () => {
-    context.store.reset();
-    const response = await app.request("/api/status", {
+    context.close();
+    const response = await app.request("/api/health-check", {
       headers: { Origin: "https://client.example" },
     });
 

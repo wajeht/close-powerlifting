@@ -1,8 +1,7 @@
 import { OpenAPIHono, createRoute, z } from "@hono/zod-openapi";
 
-import type { AppContext } from "../../../context";
-import { errorContent, jsonContent, successResponse } from "../api.schemas";
-import { createHealthCheckService } from "./health-check.service";
+import type { AppContext } from "../../../context.ts";
+import { errorContent, jsonContent, successResponse } from "../api.schemas.ts";
 
 const HealthCheckData = z
   .object({
@@ -12,8 +11,7 @@ const HealthCheckData = z
   })
   .openapi("HealthCheckData");
 
-export function createHealthCheckRouter(context: AppContext) {
-  const service = createHealthCheckService(context.store);
+export function createHealthCheckRoutes({ healthCheck }: Pick<AppContext, "healthCheck">) {
   const app = new OpenAPIHono();
 
   app.openapi(
@@ -33,7 +31,8 @@ export function createHealthCheckRouter(context: AppContext) {
         "Readiness probe. Returns 200 once the SQLite snapshot is open, 503 while startup is still preparing data. Anonymous and unmetered — safe to call from load balancers and uptime monitors.",
     }),
     (c) => {
-      if (!service.isReady()) {
+      const data = healthCheck.getHealthCheck();
+      if (data.data !== "ready") {
         return c.json(
           {
             status: "fail" as const,
@@ -50,7 +49,7 @@ export function createHealthCheckRouter(context: AppContext) {
           status: "success" as const,
           request_url: c.req.url,
           message: "The resource was returned successfully!",
-          data: service.getHealthCheck(),
+          data,
         },
         200,
       );

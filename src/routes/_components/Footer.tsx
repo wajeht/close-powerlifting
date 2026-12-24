@@ -1,6 +1,6 @@
 import type { FC } from "hono/jsx";
 
-import type { AppState } from "../_layouts/main";
+import type { AppState } from "../_layouts/main.tsx";
 
 export const Footer: FC<{ state: AppState }> = ({ state }) => (
   <footer id="footer" class="border-t border-neutral-800 bg-neutral-900">

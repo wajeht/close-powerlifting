@@ -1,8 +1,8 @@
 import { z } from "zod";
 
-import { configuration } from "../../configuration";
+import { pagination } from "../../config.ts";
 
-const { maxPerPage } = configuration.pagination;
+const { maxPerPage } = pagination;
 
 const positiveIntegerString = z.string().trim().regex(/^\d+$/, {
   message: "Expected a positive integer",

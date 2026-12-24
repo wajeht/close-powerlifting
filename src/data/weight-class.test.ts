@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "bun:test";
 
-import { REQUIRED_COLUMNS, buildColumnIndex, normalizeRow } from "./csv-normalization";
-import { parseWeightClass } from "./weight-class";
+import { REQUIRED_COLUMNS, buildColumnIndex, normalizeRow } from "./csv-normalization.ts";
+import { parseWeightClass } from "./weight-class.ts";
 
 describe("weight classes", () => {
   it.each([

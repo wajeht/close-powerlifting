@@ -1,32 +1,30 @@
 // Builds the precomputed SQLite database used at runtime. The app opens
 // this file read-only; it never ingests CSV or runs migrations on boot.
 
-import fs from "node:fs";
-import path from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
+import { Database, type Statement } from "bun:sqlite";
+import fs from "fs/promises";
+import path from "path";
 
-import Database, { type Database as DatabaseType, type Statement } from "better-sqlite3";
-import unzipper from "unzipper";
-
-import type { LoggerType } from "../utils/logger";
+import type { LoggerType } from "../utils/logger.ts";
 import {
   buildColumnIndex,
   nameToSlug,
   normalizeRow,
   type ColumnIndex,
   type NormalizedRow,
-} from "./csv-normalization";
-import {
-  DATABASE_FILE,
-  DATABASE_FILE_NAME,
-  DATABASE_SCHEMA_VERSION,
-  SNAPSHOT_DIR,
-} from "./database-files";
-import { countRows, createDerivedTables } from "./materialized-tables";
-import type { Entry } from "./types";
+} from "./csv-normalization.ts";
+import { DATABASE_SCHEMA_VERSION } from "./database-files.ts";
+import { countRows, createDerivedTables } from "./materialized-tables.ts";
+import type { Entry } from "./types.ts";
+import { openZipFile } from "./zip.ts";
 
 const DOWNLOAD_URL = "https://openpowerlifting.gitlab.io/opl-csv/files/openpowerlifting-latest.zip";
+
+interface BuildOptions {
+  readonly databaseFile: string;
+  readonly logger: Pick<LoggerType, "info">;
+  readonly download?: () => Promise<Response>;
+}
 
 interface ParseResult {
   lifters: number;
@@ -35,30 +33,33 @@ interface ParseResult {
   skipped: number;
 }
 
-interface DownloadResult {
-  readonly zipPath: string;
-  readonly tempDir: string;
-  readonly sourceLastModified: string | null;
-}
-
-export async function buildDatabase(logger: LoggerType): Promise<void> {
-  await fs.promises.mkdir(SNAPSHOT_DIR, { recursive: true });
-
-  logger.info(`build-database: downloading ${DOWNLOAD_URL}`);
-  const { zipPath, tempDir, sourceLastModified } = await downloadFresh();
-  const tmpDatabase = path.join(SNAPSHOT_DIR, `.tmp-${Date.now()}-${DATABASE_FILE_NAME}`);
-  let shouldRemoveTmpDatabase = true;
-
-  if (fs.existsSync(tmpDatabase)) fs.unlinkSync(tmpDatabase);
+export async function buildDatabase({
+  databaseFile,
+  logger,
+  download = () => fetch(DOWNLOAD_URL),
+}: BuildOptions): Promise<void> {
+  const directory = path.dirname(databaseFile);
+  await fs.mkdir(directory, { recursive: true });
+  // Building next to the target keeps the final rename atomic.
+  const work = await fs.mkdtemp(path.join(directory, ".tmp-"));
 
   try {
-    const db = new Database(tmpDatabase);
+    logger.info(`build-database: downloading ${DOWNLOAD_URL}`);
+    const response = await download();
+    if (!response.ok) throw new Error(`Failed to download OPL CSV: HTTP ${response.status}`);
+    const archive = Bun.file(path.join(work, "opl.zip"));
+    await Bun.write(archive, response);
+    const csv = await openZipFile(archive, (name) => name.endsWith(".csv"));
+    if (csv == null) throw new Error("Zip archive has no CSV inside");
+
+    const file = path.join(work, "snapshot.sqlite");
+    const db = new Database(file);
     try {
       configureBuildPragmas(db);
       createSchema(db);
 
       logger.info("build-database: parsing CSV into SQLite");
-      const result = await parseIntoDatabase(zipPath, db);
+      const result = await parseIntoDatabase(csv, db);
       logger.info(
         `build-database: loaded ${result.lifters} lifters, ${result.meets} meets, ${result.entries} entries (${result.skipped} skipped)`,
       );
@@ -66,51 +67,32 @@ export async function buildDatabase(logger: LoggerType): Promise<void> {
       logger.info("build-database: creating indexes and materialized tables");
       createIndexes(db);
       createDerivedTables(db);
-      writeMetadata(db, sourceLastModified, result);
+      writeMetadata(db, response.headers.get("last-modified"), result);
       finalizeDatabase(db);
     } finally {
-      db.close();
+      db.close(true);
     }
 
-    fs.renameSync(tmpDatabase, DATABASE_FILE);
-    shouldRemoveTmpDatabase = false;
-    logger.info(`build-database: wrote ${DATABASE_FILE} (${humanSize(DATABASE_FILE)})`);
+    await fs.rename(file, databaseFile);
+    logger.info(
+      `build-database: wrote ${databaseFile} (${humanSize(Bun.file(databaseFile).size)})`,
+    );
   } finally {
-    await fs.promises.rm(tempDir, { force: true, recursive: true });
-    if (shouldRemoveTmpDatabase) {
-      await fs.promises.rm(tmpDatabase, { force: true });
-    }
+    await fs.rm(work, { force: true, recursive: true });
   }
 }
 
-async function downloadFresh(): Promise<DownloadResult> {
-  const tempDir = await fs.promises.mkdtemp(path.join(SNAPSHOT_DIR, ".tmp-"));
-  const zipPath = path.join(tempDir, "opl.zip");
-
-  try {
-    const response = await fetch(DOWNLOAD_URL);
-    if (!response.ok || response.body == null) {
-      throw new Error(`Failed to download OPL CSV: HTTP ${response.status}`);
-    }
-    const sourceLastModified = response.headers.get("last-modified");
-    await pipeline(Readable.fromWeb(response.body as never), fs.createWriteStream(zipPath));
-
-    return { zipPath, tempDir, sourceLastModified };
-  } catch (error) {
-    await fs.promises.rm(tempDir, { force: true, recursive: true });
-    throw error;
-  }
+function configureBuildPragmas(db: Database): void {
+  db.exec(`
+    PRAGMA journal_mode = OFF;
+    PRAGMA synchronous = OFF;
+    PRAGMA temp_store = FILE;
+    PRAGMA cache_size = -65536;
+    PRAGMA locking_mode = EXCLUSIVE;
+  `);
 }
 
-function configureBuildPragmas(db: DatabaseType): void {
-  db.pragma("journal_mode = OFF");
-  db.pragma("synchronous = OFF");
-  db.pragma("temp_store = MEMORY");
-  db.pragma("cache_size = -524288");
-  db.pragma("locking_mode = EXCLUSIVE");
-}
-
-function createSchema(db: DatabaseType): void {
+function createSchema(db: Database): void {
   db.exec(`
     CREATE TABLE metadata (
       key TEXT PRIMARY KEY,
@@ -181,23 +163,22 @@ function createSchema(db: DatabaseType): void {
   `);
 }
 
-async function parseIntoDatabase(zipPath: string, db: DatabaseType): Promise<ParseResult> {
-  const directory = await unzipper.Open.file(zipPath);
-  const csvEntry = directory.files.find(isCsvFile);
-  if (csvEntry == null) throw new Error("Zip archive has no CSV inside");
-
+async function parseIntoDatabase(
+  csv: ReadableStream<Uint8Array<ArrayBuffer>>,
+  db: Database,
+): Promise<ParseResult> {
   const lifterByUsername = new Map<string, number>();
   const meetByPath = new Map<string, number>();
 
-  const insertLifter = db.prepare("INSERT INTO lifters (username, name) VALUES (?, ?)");
-  const insertMeet = db.prepare(`
+  const insertLifter = db.query("INSERT INTO lifters (username, name) VALUES (?, ?)");
+  const insertMeet = db.query(`
     INSERT INTO meets (
       path, federation, federation_slug, parent_federation, parent_federation_slug,
       date, meet_name, meet_country, meet_state, meet_town, ruleset, sanctioned
     )
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  const insertEntry = db.prepare(`
+  const insertEntry = db.query(`
     INSERT INTO entries (
       lifter_id, meet_id, sex, age, age_class, division, lifter_country, lifter_state,
       event, equipment, tested, bodyweight_kg, weight_class_kg, weight_class_over,
@@ -224,7 +205,7 @@ async function parseIntoDatabase(zipPath: string, db: DatabaseType): Promise<Par
 
   db.exec("BEGIN");
   try {
-    for await (const row of readCsvRows(csvEntry.stream())) {
+    for await (const row of readCsvRows(csv)) {
       if (columnIndex == null) {
         columnIndex = buildColumnIndex(row);
         continue;
@@ -250,12 +231,10 @@ async function parseIntoDatabase(zipPath: string, db: DatabaseType): Promise<Par
   return { lifters: lifterByUsername.size, meets: meetByPath.size, entries, skipped };
 }
 
-function isCsvFile(file: unzipper.File): boolean {
-  return file.path.endsWith(".csv") && file.type === "File";
-}
-
 // OpenPowerlifting never quotes fields, so splitting is enough. Anything else must fail the build.
-async function* readCsvRows(csv: Readable): AsyncGenerator<string[]> {
+async function* readCsvRows(
+  csv: ReadableStream<Uint8Array<ArrayBuffer>>,
+): AsyncGenerator<string[]> {
   let columns: number | null = null;
   let rowNumber = 0;
 
@@ -271,10 +250,9 @@ async function* readCsvRows(csv: Readable): AsyncGenerator<string[]> {
   }
 }
 
-async function* readLines(source: Readable): AsyncGenerator<string> {
-  source.setEncoding("utf8");
+async function* readLines(source: ReadableStream<Uint8Array<ArrayBuffer>>): AsyncGenerator<string> {
   let partialLine = "";
-  for await (const chunk of source as AsyncIterable<string>) {
+  for await (const chunk of source.pipeThrough(new TextDecoderStream())) {
     const lines = (partialLine + chunk).split("\n");
     partialLine = lines.pop() ?? "";
     yield* lines;
@@ -365,7 +343,7 @@ function entryValues(entry: Omit<Entry, "lifterId" | "meetId">, lifterId: number
   ];
 }
 
-function createIndexes(db: DatabaseType): void {
+function createIndexes(db: Database): void {
   db.exec(`
     CREATE INDEX idx_lifters_name ON lifters(name);
     CREATE INDEX idx_meets_federation_slug ON meets(federation_slug);
@@ -378,12 +356,8 @@ function createIndexes(db: DatabaseType): void {
   `);
 }
 
-function writeMetadata(
-  db: DatabaseType,
-  sourceLastModified: string | null,
-  result: ParseResult,
-): void {
-  const insert = db.prepare("INSERT INTO metadata (key, value) VALUES (?, ?)");
+function writeMetadata(db: Database, sourceLastModified: string | null, result: ParseResult): void {
+  const insert = db.query("INSERT INTO metadata (key, value) VALUES (?, ?)");
   insert.run("schema_version", String(DATABASE_SCHEMA_VERSION));
   insert.run("source_last_modified", sourceLastModified ?? "");
   insert.run("built_at", new Date().toISOString());
@@ -394,13 +368,11 @@ function writeMetadata(
   insert.run("records", String(countRows(db, "records")));
 }
 
-function finalizeDatabase(db: DatabaseType): void {
-  db.pragma("user_version = " + DATABASE_SCHEMA_VERSION);
-  db.exec("ANALYZE");
+function finalizeDatabase(db: Database): void {
+  db.exec(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION}; ANALYZE;`);
 }
 
-function humanSize(file: string): string {
-  const bytes = fs.statSync(file).size;
+function humanSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

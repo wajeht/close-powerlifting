@@ -1,7 +1,6 @@
-import { afterEach } from "vite-plus/test";
+import { afterAll, afterEach } from "bun:test";
 
-import { resetContext } from "../context";
+import { closeTestContexts, removeFixtures } from "./fixtures.ts";
 
-afterEach(() => {
-  resetContext();
-});
+afterEach(closeTestContexts);
+afterAll(removeFixtures);

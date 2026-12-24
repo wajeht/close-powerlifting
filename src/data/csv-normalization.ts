@@ -2,10 +2,15 @@
 // Runtime data access lives in src/data/database.ts and uses the prebuilt
 // SQLite snapshot directly.
 
-import { createHash } from "node:crypto";
-
-import type { Entry, Equipment, Event as PowerliftingEvent, Meet, PlaceStatus, Sex } from "./types";
-import { parseWeightClass } from "./weight-class";
+import type {
+  Entry,
+  Equipment,
+  Event as PowerliftingEvent,
+  Meet,
+  PlaceStatus,
+  Sex,
+} from "./types.ts";
+import { parseWeightClass } from "./weight-class.ts";
 
 // ---------- CSV column schema (consumed by database-builder.ts) ----------
 //
@@ -103,7 +108,7 @@ export function usernameFor(name: string): string {
 
   // Non-ASCII names may leave only a numeric disambiguation suffix. Hash the
   // full name so identity survives row reordering and retains those suffixes.
-  const digest = createHash("sha256").update(normalizedName).digest("hex");
+  const digest = Bun.SHA256.hash(normalizedName, "hex");
   return `anon-${digest}`;
 }
 

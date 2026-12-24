@@ -1,27 +1,4 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["local>wajeht/renovate-config", "group:vitePlus"],
-  "skipInstalls": false,
-  "constraints": {
-    "node": ">=26.1.0",
-    "npm": "^11.17.0"
-  },
-  "packageRules": [
-    {
-      "description": "Use the npm version bundled with the pinned Node.js release",
-      "matchPackageNames": ["npm"],
-      "enabled": false
-    },
-    {
-      "description": "Group vitest stack — vite-plus-test peer-pins coverage-v8, so they must bump in lockstep",
-      "matchPackageNames": [
-        "vitest",
-        "vite-plus",
-        "@vitest/coverage-v8",
-        "@voidzero-dev/vite-plus-core",
-        "@voidzero-dev/vite-plus-test"
-      ],
-      "groupName": "vitest stack"
-    }
-  ]
+  "extends": ["local>wajeht/renovate-config"]
 }

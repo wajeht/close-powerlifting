@@ -1,28 +1,14 @@
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "bun:test";
 
-import { createTestContext } from "../../../tests/fixtures";
-import { createStatusService } from "./status.service";
-
-beforeEach(() => {
-  createTestContext();
-});
+import { createTestContext } from "../../../tests/fixtures.ts";
 
 describe("status service", () => {
   it("returns the counts of the loaded fixture", () => {
-    const { store } = createTestContext();
-    const service = createStatusService(store);
-    const data = service.getStatus();
-    expect(data).not.toBeNull();
-    expect(data!.lifters).toBe(7);
-    expect(data!.meets).toBe(3);
-    expect(data!.entries).toBe(9);
-    expect(data!.federations).toBe(3);
-  });
-
-  it("returns null when the store has not been populated", () => {
-    const { store } = createTestContext();
-    store.reset();
-    const data = createStatusService(store).getStatus();
-    expect(data).toBeNull();
+    expect(createTestContext().status.getStatus()).toMatchObject({
+      lifters: 7,
+      meets: 3,
+      entries: 9,
+      federations: 3,
+    });
   });
 });

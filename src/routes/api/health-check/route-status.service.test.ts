@@ -1,56 +1,48 @@
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "bun:test";
 
-import {
-  getCachedRouteStatuses,
-  refreshRouteStatusesInBackground,
-  resetRouteStatusesForTesting,
-} from "./route-status.service";
+import { createRouteStatusService } from "./route-status.service.ts";
+
+const baseUrl = "http://127.0.0.1";
 
 describe("route status service", () => {
-  let originalFetch: typeof fetch;
-
-  beforeEach(() => {
-    originalFetch = globalThis.fetch;
-  });
-
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-    resetRouteStatusesForTesting();
-  });
-
   it("refreshes endpoint probes outside the request path", async () => {
-    stubFetch();
+    const routeStatus = createRouteStatusService({ baseUrl, request: createRequest() });
+    routeStatus.refresh();
 
-    const startedAt = Date.now();
-    refreshRouteStatusesInBackground("http://127.0.0.1");
+    expect(routeStatus.getRouteGroups()).toEqual([]);
+    expect(routeStatus.getHealth()).toBeNull();
 
-    expect(Date.now() - startedAt).toBeLessThan(50);
-    expect(getCachedRouteStatuses()).toEqual([]);
-
-    const groups = await waitForRouteGroups();
+    const groups = await waitForRouteGroups(routeStatus);
     expect(groups.length).toBeGreaterThan(0);
     expect(groups.every((group) => group.routes.every((route) => route.status))).toBe(true);
+    expect(routeStatus.getHealth()).toBe(true);
+  });
+
+  it("reports unhealthy when a probe fails", async () => {
+    const request = vi.fn(() => Promise.reject(new Error("connection refused")));
+    const routeStatus = createRouteStatusService({ baseUrl, request });
+    routeStatus.refresh();
+
+    await waitForRouteGroups(routeStatus);
+    expect(routeStatus.getHealth()).toBe(false);
   });
 
   it("coalesces concurrent background refresh requests", async () => {
-    let requestCount = 0;
-    stubFetch(() => {
-      requestCount += 1;
-    });
+    const request = createRequest();
+    const routeStatus = createRouteStatusService({ baseUrl, request });
 
-    refreshRouteStatusesInBackground("http://127.0.0.1");
-    refreshRouteStatusesInBackground("http://127.0.0.1");
+    routeStatus.refresh();
+    routeStatus.refresh();
 
-    const groups = await waitForRouteGroups();
+    const groups = await waitForRouteGroups(routeStatus);
     const routeCount = groups.reduce((total, group) => total + group.routes.length, 0);
-    expect(requestCount).toBe(routeCount);
+    expect(request).toHaveBeenCalledTimes(routeCount);
   });
 
   it("uses representative status probes instead of broad expensive routes", async () => {
-    stubFetch();
-
-    refreshRouteStatusesInBackground("http://127.0.0.1");
-    const groups = await waitForRouteGroups();
+    const routeStatus = createRouteStatusService({ baseUrl, request: createRequest() });
+    routeStatus.refresh();
+    const groups = await waitForRouteGroups(routeStatus);
     const urls = groups.flatMap((group) => group.routes.map((route) => route.url));
 
     expect(urls).toContain("/api/rankings/filter/raw?federation=ipf&per_page=10");
@@ -62,10 +54,10 @@ describe("route status service", () => {
   });
 
   it("caps cached response bodies", async () => {
-    stubFetch(undefined, "x".repeat(10_000));
-
-    refreshRouteStatusesInBackground("http://127.0.0.1");
-    const groups = await waitForRouteGroups();
+    const request = createRequest("x".repeat(10_000));
+    const routeStatus = createRouteStatusService({ baseUrl, request });
+    routeStatus.refresh();
+    const groups = await waitForRouteGroups(routeStatus);
     const body = groups[0]?.routes[0]?.body;
 
     expect(body).toContain("[truncated]");
@@ -73,36 +65,17 @@ describe("route status service", () => {
   });
 });
 
-function stubFetch(onRequest?: () => void, body?: string): void {
-  globalThis.fetch = async (input) => {
-    onRequest?.();
-    return new Response(body ?? JSON.stringify({ ok: true, path: fetchInputUrl(input) }), {
-      headers: {
-        "content-type": "application/json",
-        date: new Date().toUTCString(),
-      },
-      status: 200,
-    });
-  };
+function createRequest(body = JSON.stringify({ ok: true })) {
+  return vi.fn(() =>
+    Promise.resolve(new Response(body, { headers: { "Content-Type": "application/json" } })),
+  );
 }
 
-function fetchInputUrl(input: Parameters<typeof fetch>[0]): string {
-  if (typeof input === "string") return input;
-  if (input instanceof URL) return input.toString();
-  return input.url;
-}
-
-async function waitForRouteGroups() {
+async function waitForRouteGroups(routeStatus: ReturnType<typeof createRouteStatusService>) {
   for (let i = 0; i < 100; i += 1) {
-    const groups = getCachedRouteStatuses();
+    const groups = routeStatus.getRouteGroups();
     if (groups.length > 0) return groups;
-    await delay(10);
+    await Bun.sleep(10);
   }
   throw new Error("Timed out waiting for route status refresh");
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
 }

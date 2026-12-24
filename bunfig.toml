@@ -1,0 +1,30 @@
+[install]
+exact = true
+# Dependencies never run install scripts.
+ignoreScripts = true
+
+[run]
+bun = true
+shell = "bun"
+
+[fmt]
+printWidth = 100
+
+[lint]
+typeAware = true
+maxWarnings = 0
+
+[lint.rules]
+"@typescript-eslint/consistent-type-imports" = "error"
+"@typescript-eslint/no-explicit-any" = "error"
+"import/first" = "error"
+
+# Response bodies are untyped JSON in tests.
+[[lint.overrides]]
+files = ["*.test.ts"]
+rules = { "@typescript-eslint/no-unsafe-argument" = "off", "@typescript-eslint/no-unsafe-assignment" = "off", "@typescript-eslint/no-unsafe-call" = "off", "@typescript-eslint/no-unsafe-member-access" = "off", "@typescript-eslint/no-unsafe-return" = "off" }
+
+[test]
+preload = ["./src/tests/test-setup.ts"]
+coverageSkipTestFiles = true
+coveragePathIgnorePatterns = ["src/tests/**"]

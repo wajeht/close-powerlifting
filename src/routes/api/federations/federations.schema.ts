@@ -5,7 +5,7 @@ import {
   federationSlugValidation,
   perPageValidation,
   yearValidation,
-} from "../query.validation";
+} from "../query.validation.ts";
 
 export const getFederationsValidation = z.object({
   current_page: currentPageValidation.optional(),

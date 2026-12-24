@@ -1,9 +1,8 @@
 import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 
-import type { AppContext } from "../../../context";
-import { errorContent, jsonContent, paginatedResponse, successResponse } from "../api.schemas";
-import { createFederationsService } from "./federations.service";
+import type { AppContext } from "../../../context.ts";
+import { errorContent, jsonContent, paginatedResponse, successResponse } from "../api.schemas.ts";
 import {
   FederationDetail,
   FederationRow,
@@ -11,10 +10,9 @@ import {
   getFederationMeetsQueryValidation,
   getFederationsParamValidation,
   getFederationsValidation,
-} from "./federations.schema";
+} from "./federations.schema.ts";
 
-export function createFederationsRouter(context: AppContext) {
-  const service = createFederationsService(context.store);
+export function createFederationsRoutes({ federations }: Pick<AppContext, "federations">) {
   const app = new OpenAPIHono();
 
   app.openapi(
@@ -30,9 +28,9 @@ export function createFederationsRouter(context: AppContext) {
       tags: ["Federations"],
       summary: "Get all federations with optional pagination",
     }),
-    async (c) => {
+    (c) => {
       const query = c.req.valid("query");
-      const { data, pagination } = await service.getFederations(query);
+      const { data, pagination } = federations.getFederations(query);
       return c.json(
         {
           status: "success" as const,
@@ -62,9 +60,9 @@ export function createFederationsRouter(context: AppContext) {
       tags: ["Federations"],
       summary: "Get a federation's meet count by year",
     }),
-    async (c) => {
+    (c) => {
       const { federation } = c.req.valid("param");
-      const stats = await service.getFederationStats(federation);
+      const stats = federations.getFederationStats(federation);
       if (stats == null)
         throw new HTTPException(404, { message: `Federation "${federation}" not found` });
       return c.json(
@@ -99,10 +97,10 @@ export function createFederationsRouter(context: AppContext) {
       tags: ["Federations"],
       summary: "Get meets for a specific federation",
     }),
-    async (c) => {
+    (c) => {
       const { federation } = c.req.valid("param");
       const query = c.req.valid("query");
-      const detail = await service.getFederation(federation, query);
+      const detail = federations.getFederation(federation, query);
       if (detail == null)
         throw new HTTPException(404, { message: `Federation "${federation}" not found` });
       return c.json(

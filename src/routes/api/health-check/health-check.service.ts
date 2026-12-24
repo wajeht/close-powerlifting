@@ -1,4 +1,5 @@
-import type { DataStoreType } from "../../../context";
+import type { LoggerType } from "../../../utils/logger.ts";
+import type { createHealthCheckRepository } from "./health-check.repository.ts";
 
 export interface HealthCheckData {
   uptime: number;
@@ -6,18 +7,28 @@ export interface HealthCheckData {
   data: "ready" | "loading";
 }
 
-export function createHealthCheckService(store: DataStoreType) {
+export function createHealthCheckService({
+  repository,
+  logger,
+}: {
+  repository: ReturnType<typeof createHealthCheckRepository>;
+  logger: Pick<LoggerType, "error">;
+}) {
+  function isReady(): boolean {
+    try {
+      return repository.check() != null;
+    } catch (error) {
+      logger.error("health-check: snapshot query failed", error);
+      return false;
+    }
+  }
+
   function getHealthCheck(): HealthCheckData {
-    const ready = store.tryGet() != null;
     return {
       uptime: process.uptime(),
       timestamp: Date.now(),
-      data: ready ? "ready" : "loading",
+      data: isReady() ? "ready" : "loading",
     };
-  }
-
-  function isReady(): boolean {
-    return store.tryGet() != null;
   }
 
   return { getHealthCheck, isReady };

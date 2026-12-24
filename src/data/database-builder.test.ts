@@ -1,26 +1,13 @@
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { Readable } from "node:stream";
+import { Database } from "bun:sqlite";
+import { describe, expect, it, vi } from "bun:test";
+import fs from "fs/promises";
+import path from "path";
 
-import Database from "better-sqlite3";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-
-import { REQUIRED_COLUMNS, type ColumnName } from "./csv-normalization";
-import { DATABASE_FILE_NAME, DATABASE_SCHEMA_VERSION } from "./database-files";
-
-let snapshotDirectory: string | undefined;
-
-afterEach(async () => {
-  vi.unstubAllGlobals();
-  vi.doUnmock("./database-files");
-  vi.doUnmock("unzipper");
-  vi.resetModules();
-  if (snapshotDirectory != null) {
-    await fs.rm(snapshotDirectory, { recursive: true, force: true });
-    snapshotDirectory = undefined;
-  }
-});
+import { createTemporaryDirectory } from "../tests/temporary-directory.ts";
+import { createZip } from "../tests/zip.ts";
+import { REQUIRED_COLUMNS, type ColumnName } from "./csv-normalization.ts";
+import { buildDatabase } from "./database-builder.ts";
+import { DATABASE_FILE_NAME, DATABASE_SCHEMA_VERSION } from "./database-files.ts";
 
 function buildCsv(rows: Array<Partial<Record<ColumnName, string>>>): string {
   const defaults: Partial<Record<ColumnName, string>> = {
@@ -56,51 +43,14 @@ function buildCsv(rows: Array<Partial<Record<ColumnName, string>>>): string {
   return `${lines.join("\n")}\n`;
 }
 
-async function buildFrom(csv: string, directory: string) {
-  vi.doMock("./database-files", async () => {
-    const actual = await vi.importActual<typeof import("./database-files")>("./database-files");
-    return {
-      ...actual,
-      SNAPSHOT_DIR: directory,
-      DATABASE_FILE: path.join(directory, DATABASE_FILE_NAME),
-    };
-  });
-  vi.doMock("unzipper", () => ({
-    default: {
-      Open: {
-        file: vi.fn(async () => ({
-          files: [{ path: "openpowerlifting.csv", type: "File", stream: () => csvStream(csv) }],
-        })),
-      },
-    },
-  }));
-  const fetchSnapshot = vi.fn(
-    async () =>
-      new Response("mock archive", {
-        headers: { "last-modified": "Mon, 12 May 2025 00:00:00 GMT" },
-      }),
+async function buildFrom(csv: string, databaseFile: string) {
+  const download = vi.fn().mockResolvedValue(
+    new Response(createZip({ "README.txt": "docs", "openpowerlifting.csv": csv }), {
+      headers: { "last-modified": "Mon, 12 May 2025 00:00:00 GMT" },
+    }),
   );
-  vi.stubGlobal("fetch", fetchSnapshot);
-  const { buildDatabase } = await import("./database-builder");
-
-  await buildDatabase({
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    box: vi.fn(),
-    setLevel: vi.fn(),
-  });
-  return fetchSnapshot;
-}
-
-// Small chunks split rows and multi-byte characters, as a real stream can.
-function csvStream(csv: string): Readable {
-  const bytes = Buffer.from(csv);
-  const chunks: Buffer[] = [];
-  for (let start = 0; start < bytes.length; start += 7) {
-    chunks.push(bytes.subarray(start, start + 7));
-  }
-  return Readable.from(chunks, { objectMode: false });
+  await buildDatabase({ databaseFile, logger: { info: vi.fn() }, download });
+  return download;
 }
 
 describe("buildDatabase", () => {
@@ -108,18 +58,28 @@ describe("buildDatabase", () => {
     ["a quoted field", { Name: '"Quoted Lifter"' }],
     ["an extra column", { Name: "Lifter, Extra" }],
   ])("rejects %s and leaves no files", async (_, row) => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "close-powerlifting-builder-"));
-    snapshotDirectory = directory;
+    const directory = createTemporaryDirectory();
+    const databaseFile = path.join(directory, DATABASE_FILE_NAME);
 
-    await expect(buildFrom(buildCsv([{}, row]), directory)).rejects.toThrow(
+    await expect(buildFrom(buildCsv([{}, row]), databaseFile)).rejects.toThrow(
       "Unexpected CSV format on row 3",
     );
     expect(await fs.readdir(directory)).toEqual([]);
   });
 
+  it("reports a failed download and leaves no files", async () => {
+    const directory = createTemporaryDirectory();
+    const databaseFile = path.join(directory, DATABASE_FILE_NAME);
+    const download = vi.fn().mockResolvedValue(new Response(null, { status: 503 }));
+
+    await expect(
+      buildDatabase({ databaseFile, logger: { info: vi.fn() }, download }),
+    ).rejects.toThrow("Failed to download OPL CSV: HTTP 503");
+    expect(await fs.readdir(directory)).toEqual([]);
+  });
+
   it("builds a snapshot with stable athletes, distinct weight classes, and valid records", async () => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "close-powerlifting-builder-"));
-    snapshotDirectory = directory;
+    const directory = createTemporaryDirectory();
     const databaseFile = path.join(directory, DATABASE_FILE_NAME);
     const csv = buildCsv([
       {},
@@ -141,13 +101,13 @@ describe("buildDatabase", () => {
         Place: "DQ",
       },
     ]);
-    const fetchSnapshot = await buildFrom(csv, directory);
+    const download = await buildFrom(csv, databaseFile);
 
     const db = new Database(databaseFile, { readonly: true });
     try {
-      expect(fetchSnapshot).toHaveBeenCalledOnce();
+      expect(download).toHaveBeenCalledOnce();
       expect(DATABASE_SCHEMA_VERSION).toBe(4);
-      expect(db.pragma("user_version", { simple: true })).toBe(4);
+      expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 4 });
       expect(db.prepare("SELECT value FROM metadata WHERE key = 'schema_version'").get()).toEqual({
         value: "4",
       });
@@ -168,10 +128,12 @@ describe("buildDatabase", () => {
       ]);
       expect(
         db
-          .prepare(`
+          .prepare(
+            `
         SELECT lifter_id, weight_class_kg, weight_class_over, bodyweight_kg, best3_squat_kg, dots
         FROM entries WHERE lifter_id = 1 ORDER BY id
-      `)
+      `,
+          )
           .all(),
       ).toEqual([
         {
@@ -193,13 +155,15 @@ describe("buildDatabase", () => {
       ]);
       expect(
         db
-          .prepare(`
+          .prepare(
+            `
         SELECT weight_class_kg, weight_class_over, rank
         FROM ranking_filter_bests
         WHERE metric = 'dots' AND equipment_key = 'raw' AND sex_key = 'women'
           AND weight_class_kg = 84 AND age_class IS NULL
         ORDER BY weight_class_over
-      `)
+      `,
+          )
           .all(),
       ).toEqual([
         { weight_class_kg: 84, weight_class_over: 0, rank: 1 },
@@ -207,11 +171,13 @@ describe("buildDatabase", () => {
       ]);
       expect(
         db
-          .prepare(`
+          .prepare(
+            `
           SELECT entry_id, rank FROM ranking_filter_bests
           WHERE metric = 'dots' AND equipment_key = 'raw' AND sex_key = 'women'
             AND weight_class_kg IS NULL AND age_class IS NULL
-        `)
+        `,
+          )
           .all(),
       ).toEqual([{ entry_id: 1, rank: 1 }]);
       expect(
@@ -219,13 +185,15 @@ describe("buildDatabase", () => {
       ).toEqual([{ entry_id: 1, rank: 1 }]);
       expect(
         db
-          .prepare(`
+          .prepare(
+            `
         SELECT weight_class_kg, weight_class_over, rank, lift_value
         FROM records
         WHERE category = 'squat_full_power' AND sex = 'F' AND equipment_group = 'raw'
           AND age_class IS NULL
         ORDER BY weight_class_over
-      `)
+      `,
+          )
           .all(),
       ).toEqual([
         { weight_class_kg: 84, weight_class_over: 0, rank: 1, lift_value: 200 },

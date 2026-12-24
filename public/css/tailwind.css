@@ -1,4 +1,4 @@
-@import "tailwindcss" important;
+@import "tailwindcss" source(none) important;
 
 @source "../../src/**/*.{ts,tsx}";
 

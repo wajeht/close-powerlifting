@@ -1,11 +1,8 @@
-import { createHash } from "node:crypto";
-import { promisify } from "node:util";
-import { gzip } from "node:zlib";
+import { promisify } from "util";
+import { gzip } from "zlib";
 
 import type { Context, MiddlewareHandler, Next } from "hono";
 import { parseAccept } from "hono/utils/accept";
-
-import type { DatabaseState, DataStoreType } from "../../data/database";
 
 const MAX_BYTES = 16 * 1024 * 1024;
 const MAX_RESPONSE_BYTES = 6 * 1024 * 1024;
@@ -32,13 +29,13 @@ async function cacheGzipBody(body: ArrayBuffer): Promise<Uint8Array<ArrayBuffer>
   }
 }
 
-export function createSnapshotResponseCache(store: DataStoreType): MiddlewareHandler {
+// The snapshot never changes while the server runs, so cached responses never go stale.
+export function createSnapshotResponseCache(): MiddlewareHandler {
   const responses = new Map<string, CachedResponse>();
   const inFlight = new Map<string, Promise<void>>();
-  let snapshot: DatabaseState | null = null;
   let cachedBytes = 0;
 
-  async function cacheResponse(state: DatabaseState, key: string, c: Context, next: Next) {
+  async function cacheResponse(key: string, c: Context, next: Next) {
     await next();
     const { headers, status } = c.res;
     const contentType = headers.get("Content-Type");
@@ -54,10 +51,9 @@ export function createSnapshotResponseCache(store: DataStoreType): MiddlewareHan
       return;
 
     const body = await c.res.clone().arrayBuffer();
-    if (body.byteLength > MAX_RESPONSE_BYTES || store.tryGet() !== state) return;
+    if (body.byteLength > MAX_RESPONSE_BYTES) return;
 
-    const etag =
-      headers.get("ETag") ?? `"${createHash("sha1").update(new Uint8Array(body)).digest("hex")}"`;
+    const etag = headers.get("ETag") ?? `"${Bun.SHA1.hash(body, "hex")}"`;
     c.header("ETag", etag);
     if (responses.has(key)) return;
 
@@ -73,16 +69,7 @@ export function createSnapshotResponseCache(store: DataStoreType): MiddlewareHan
   }
 
   return async (c, next) => {
-    const state = store.tryGet();
-    if (snapshot !== state) {
-      responses.clear();
-      inFlight.clear();
-      cachedBytes = 0;
-      snapshot = state;
-    }
-
     if (
-      state == null ||
       c.req.method !== "GET" ||
       c.req.path === "/api/health-check" ||
       c.req.query("pretty") != null ||
@@ -97,7 +84,6 @@ export function createSnapshotResponseCache(store: DataStoreType): MiddlewareHan
     const pending = inFlight.get(key);
     if (pending != null) {
       await pending.catch(() => undefined);
-      if (store.tryGet() !== state) return next();
     }
     const cached = responses.get(key);
     if (cached != null) {
@@ -114,7 +100,6 @@ export function createSnapshotResponseCache(store: DataStoreType): MiddlewareHan
       ) {
         cached.gzipBody ??= cacheGzipBody(cached.body);
         const gzipBody = await cached.gzipBody;
-        if (store.tryGet() !== state) return next();
         if (gzipBody != null) {
           return c.body(gzipBody, 200, {
             "Content-Type": cached.contentType,
@@ -128,7 +113,7 @@ export function createSnapshotResponseCache(store: DataStoreType): MiddlewareHan
     }
 
     if (inFlight.size >= MAX_RESPONSES) return next();
-    const response = cacheResponse(state, key, c, next);
+    const response = cacheResponse(key, c, next);
     inFlight.set(key, response);
     try {
       await response;

@@ -1,12 +1,16 @@
-import { z } from "@hono/zod-openapi";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import type { z } from "@hono/zod-openapi";
+import { beforeEach, describe, expect, it } from "bun:test";
 
-import { createApp } from "../../app";
-import { createTestContext } from "../../tests/fixtures";
-import { FederationDetail, FederationRow, FederationStats } from "./federations/federations.schema";
-import { MeetDetail, MeetHighlights, MeetSummary } from "./meets/meets.schema";
-import { RankingEntry } from "./rankings/rankings.schema";
-import { RecordsData } from "./records/records.schema";
+import { createApp } from "../../app.ts";
+import { createTestContext } from "../../tests/fixtures.ts";
+import {
+  FederationDetail,
+  FederationRow,
+  FederationStats,
+} from "./federations/federations.schema.ts";
+import { MeetDetail, MeetHighlights, MeetSummary } from "./meets/meets.schema.ts";
+import { RankingEntry } from "./rankings/rankings.schema.ts";
+import { RecordsData } from "./records/records.schema.ts";
 import {
   CompareData,
   PersonalBests,
@@ -14,7 +18,7 @@ import {
   UserListData,
   UserProfile,
   UserRank,
-} from "./users/users.schema";
+} from "./users/users.schema.ts";
 
 let app: ReturnType<typeof createApp>;
 

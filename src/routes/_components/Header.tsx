@@ -1,8 +1,8 @@
 import type { FC } from "hono/jsx";
 
-import type { PageProps } from "../_layouts/main";
-import { DesktopNav } from "./DesktopNav";
-import { MobileNav } from "./MobileNav";
+import type { PageProps } from "../_layouts/main.tsx";
+import { DesktopNav } from "./DesktopNav.tsx";
+import { MobileNav } from "./MobileNav.tsx";
 
 export const Header: FC<PageProps> = ({ state, path }) => (
   <header class="frosted sticky top-0 z-50 p-5">

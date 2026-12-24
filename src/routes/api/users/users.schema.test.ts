@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "bun:test";
 
 import {
   getCompareValidation,
@@ -6,7 +6,7 @@ import {
   getUserQueryValidation,
   getUsersValidation,
   userUnitsQueryValidation,
-} from "./users.schema";
+} from "./users.schema.ts";
 
 describe("getUsersValidation", () => {
   it("accepts an empty query", () => {

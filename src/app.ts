@@ -1,6 +1,7 @@
-import { serveStatic } from "@hono/node-server/serve-static";
+import { serveStatic } from "@hono/bun";
 import { swaggerUI } from "@hono/swagger-ui";
 import { OpenAPIHono } from "@hono/zod-openapi";
+import type { Context } from "hono";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import { etag, RETAINED_304_HEADERS } from "hono/etag";
@@ -9,13 +10,17 @@ import { requestId } from "hono/request-id";
 import { secureHeaders } from "hono/secure-headers";
 import { trimTrailingSlash } from "hono/trailing-slash";
 
-import { configuration } from "./configuration";
-import type { AppContext } from "./context";
-import { layoutRenderer } from "./routes/_layouts/renderer";
-import { createMiddleware } from "./routes/middleware";
-import { createMainRouter } from "./routes/routes";
-
-export type HonoApp = OpenAPIHono;
+import { version } from "./config.ts";
+import type { AppContext } from "./context.ts";
+import { layoutRenderer } from "./routes/_layouts/renderer.tsx";
+import { createRoutes } from "./routes/index.ts";
+import {
+  appLocalState,
+  errorHandler,
+  notFoundHandler,
+  rateLimiter,
+  requestLogger,
+} from "./routes/middleware.ts";
 
 const STATIC_CACHE_CONTROL = "public, max-age=2592000, immutable"; // 30 days
 const EXPOSED_RESPONSE_HEADERS = [
@@ -26,17 +31,14 @@ const EXPOSED_RESPONSE_HEADERS = [
   "X-Request-Id",
 ];
 
-export function createApp(context: AppContext): HonoApp {
-  const middleware = createMiddleware(context.helpers, context.logger);
-
+export function createApp(context: AppContext) {
   const app = new OpenAPIHono();
 
   // Normalize `/foo/` -> `/foo` before anything else looks at the path.
   app.use(trimTrailingSlash());
 
   app.use("*", requestId());
-  app.use("*", middleware.hostNameMiddleware);
-  app.use("*", middleware.requestLoggerMiddleware);
+  app.use("*", requestLogger(context.logger));
   // Anonymous public reads must also work from apps hosted on other origins.
   app.use(
     "*",
@@ -51,13 +53,13 @@ export function createApp(context: AppContext): HonoApp {
   // every deploy so cache-busting comes from new image revisions, not query
   // string fingerprints. Mounted BEFORE compress/etag/prettyJSON so binary
   // files (images, fonts) skip body-buffering middlewares.
-  const onStaticFound = (_path: string, c: import("hono").Context) =>
+  const onStaticFound = (_path: string, c: Context) =>
     c.header("Cache-Control", STATIC_CACHE_CONTROL);
   app.use(
     "/css/*",
     serveStatic({
       root: "./public",
-      precompressed: configuration.app.env === "production",
+      precompressed: context.config.APP_ENV === "production",
       onFound(path, c) {
         onStaticFound(path, c);
         c.header("Vary", "Accept-Encoding");
@@ -108,11 +110,11 @@ export function createApp(context: AppContext): HonoApp {
     }),
   );
 
-  app.use("*", middleware.appLocalStateMiddleware);
+  app.use("*", appLocalState(context));
   app.use("*", layoutRenderer);
-  app.use("*", middleware.rateLimitMiddleware);
+  app.use("*", rateLimiter(context));
 
-  app.route("/", createMainRouter(context));
+  app.route("/", createRoutes(context));
 
   let openApiBody: string | undefined;
   app.get("/docs/api.json", (c) => {
@@ -121,7 +123,7 @@ export function createApp(context: AppContext): HonoApp {
         openapi: "3.1.0",
         info: {
           title: "close-powerlifting API",
-          version: configuration.app.version,
+          version,
           description: "An intuitive REST API for the OpenPowerlifting dataset.",
         },
         servers: [{ url: "/" }],
@@ -131,8 +133,8 @@ export function createApp(context: AppContext): HonoApp {
   });
   app.get("/docs/api", swaggerUI({ url: "/docs/api.json" }));
 
-  app.notFound(middleware.notFoundHandler);
-  app.onError(middleware.errorHandler);
+  app.notFound(notFoundHandler);
+  app.onError(errorHandler(context));
 
   return app;
 }

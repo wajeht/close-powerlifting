@@ -1,9 +1,9 @@
 import type { FC } from "hono/jsx";
 
-import type { PageProps } from "../_layouts/main";
-import { GitHubIcon } from "./GitHubIcon";
-import { HealthDot } from "./HealthDot";
-import { linkClass } from "./_utils";
+import type { PageProps } from "../_layouts/main.tsx";
+import { GitHubIcon } from "./GitHubIcon.tsx";
+import { HealthDot } from "./HealthDot.tsx";
+import { linkClass } from "./_utils.ts";
 
 export const MobileNav: FC<PageProps> = ({ state, path }) => (
   <div class="relative flex sm:hidden">

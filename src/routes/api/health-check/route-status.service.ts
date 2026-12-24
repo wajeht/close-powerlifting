@@ -94,34 +94,80 @@ const GROUP_ORDER: ReadonlyArray<string> = [
   "Public",
 ];
 
-let routeStatusCache: RouteStatusCacheEntry | null = null;
-let routeStatusRefresh: Promise<void> | null = null;
+interface RouteStatusOptions {
+  readonly baseUrl: string;
+  readonly request?: (url: string, init: RequestInit) => Promise<Response>;
+}
 
-async function probeRoute(baseUrl: string, path: string): Promise<RouteStatus> {
-  const startedAt = Date.now();
-  try {
-    const response = await fetch(`${baseUrl}${path}`, {
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    const body = await readBodyPreview(response);
-    return {
-      status: response.ok,
-      method: "GET",
-      url: path,
-      date: response.headers.get("date") ?? new Date().toUTCString(),
-      durationMs: Date.now() - startedAt,
-      body,
-    };
-  } catch {
-    return {
-      status: false,
-      method: "GET",
-      url: path,
-      date: new Date().toUTCString(),
-      durationMs: Date.now() - startedAt,
-      body: null,
-    };
+export function createRouteStatusService({ baseUrl, request = fetch }: RouteStatusOptions) {
+  let cache: RouteStatusCacheEntry | null = null;
+  let pending: Promise<void> | null = null;
+
+  async function probeRoute(path: string): Promise<RouteStatus> {
+    const startedAt = Date.now();
+    try {
+      const response = await request(`${baseUrl}${path}`, {
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+      const body = await readBodyPreview(response);
+      return {
+        status: response.ok,
+        method: "GET",
+        url: path,
+        date: response.headers.get("date") ?? new Date().toUTCString(),
+        durationMs: Date.now() - startedAt,
+        body,
+      };
+    } catch {
+      return {
+        status: false,
+        method: "GET",
+        url: path,
+        date: new Date().toUTCString(),
+        durationMs: Date.now() - startedAt,
+        body: null,
+      };
+    }
   }
+
+  // Sequential, so a sweep never competes with visitors for the single server process.
+  async function probeRoutes(): Promise<RouteGroup[]> {
+    const groups = GROUP_ORDER.map((name): RouteGroup => ({ name, routes: [] }));
+    for (const { group, path } of ROUTE_DEFINITIONS) {
+      const status = await probeRoute(path);
+      groups.find(({ name }) => name === group)?.routes.push(status);
+    }
+    return groups.filter(({ routes }) => routes.length > 0);
+  }
+
+  // Starts a background sweep unless one is running or the last one is still fresh.
+  function refresh(): void {
+    if (pending != null || (cache != null && cache.expiresAt > Date.now())) return;
+
+    pending = probeRoutes()
+      .then((routeGroups) => {
+        cache = {
+          routeGroups,
+          expiresAt: Date.now() + CACHE_TTL_MS,
+          healthy: routeGroups.every((group) => group.routes.every((route) => route.status)),
+        };
+      })
+      .finally(() => {
+        pending = null;
+      });
+  }
+
+  // Reads never wait for probes, so /status and the nav dot cannot block on slow endpoints.
+  function getRouteGroups(): RouteGroup[] {
+    return cache?.routeGroups ?? [];
+  }
+
+  // Null until the first sweep completes.
+  function getHealth(): boolean | null {
+    return cache?.healthy ?? null;
+  }
+
+  return { refresh, getRouteGroups, getHealth };
 }
 
 async function readBodyPreview(response: Response): Promise<string | null> {
@@ -151,74 +197,4 @@ function formatBody(body: string): string | null {
   }
   if (formatted.length <= MAX_STATUS_BODY_LENGTH) return formatted;
   return `${formatted.slice(0, MAX_STATUS_BODY_LENGTH)}\n... [truncated]`;
-}
-
-async function refreshRouteStatuses(baseUrl: string): Promise<RouteGroup[]> {
-  // Sequential - parallel self-fetches against the single-process Hono
-  // server can saturate Node's HTTP agent pool and leave requests hanging.
-  // 40-ish probes x ~5 ms each is well below the cache TTL.
-  const byGroup = new Map<string, RouteStatus[]>();
-  for (const name of GROUP_ORDER) byGroup.set(name, []);
-
-  for (const def of ROUTE_DEFINITIONS) {
-    const status = await probeRoute(baseUrl, def.path);
-    byGroup.get(def.group)?.push(status);
-  }
-
-  const groups: RouteGroup[] = [];
-  for (const name of GROUP_ORDER) {
-    const routes = byGroup.get(name);
-    if (routes != null && routes.length > 0) groups.push({ name, routes });
-  }
-
-  return groups;
-}
-
-function isRouteStatusCacheFresh(): boolean {
-  return routeStatusCache != null && routeStatusCache.expiresAt > Date.now();
-}
-
-// Returns the last route status payload synchronously. This is intentionally a
-// stale-while-refresh read so /status cannot block on slow endpoint probes.
-export function getCachedRouteStatuses(): RouteGroup[] {
-  return routeStatusCache?.routeGroups ?? [];
-}
-
-export function refreshRouteStatusesInBackground(baseUrl: string): void {
-  if (isRouteStatusCacheFresh() || routeStatusRefresh != null) return;
-
-  routeStatusRefresh = refreshRouteStatuses(baseUrl)
-    .then((routeGroups) => {
-      routeStatusCache = {
-        routeGroups,
-        expiresAt: Date.now() + CACHE_TTL_MS,
-        healthy: routeGroups.every((group) => group.routes.every((route) => route.status)),
-      };
-    })
-    .catch(() => {
-      // Swallow - the next refresh attempt will retry.
-    })
-    .finally(() => {
-      routeStatusRefresh = null;
-    });
-}
-
-// Fire-and-forget warm hook invoked from server.ts once the data store is
-// ready. Logs failures but never throws; a status page that's missing
-// route data is degraded, not broken.
-export function warmRouteStatuses(baseUrl: string): void {
-  refreshRouteStatusesInBackground(baseUrl);
-}
-
-// Sync readout of the cached health summary. Used by the nav dot so that
-// every page render can show "all healthy / degraded / unknown" without
-// triggering a probe sweep on the request path. Returns null until the
-// first probe completes.
-export function getCachedRouteHealth(): boolean | null {
-  return routeStatusCache?.healthy ?? null;
-}
-
-export function resetRouteStatusesForTesting(): void {
-  routeStatusCache = null;
-  routeStatusRefresh = null;
 }

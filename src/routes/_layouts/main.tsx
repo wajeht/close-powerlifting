@@ -1,8 +1,8 @@
 import type { FC, PropsWithChildren } from "hono/jsx";
 
-import { Footer } from "../_components/Footer";
-import { Head } from "../_components/Head";
-import { Header } from "../_components/Header";
+import { Footer } from "../_components/Footer.tsx";
+import { Head } from "../_components/Head.tsx";
+import { Header } from "../_components/Header.tsx";
 
 export interface AppState {
   domain: string;

@@ -1,9 +1,5 @@
-import { buildDatabase } from "../src/data/database-builder";
-import { createLogger } from "../src/utils/logger";
+import { buildDatabase } from "../src/data/database-builder.ts";
+import { DATABASE_FILE } from "../src/data/database-files.ts";
+import { createLogger } from "../src/utils/logger.ts";
 
-const logger = createLogger();
-
-buildDatabase(logger).catch((error: unknown) => {
-  logger.error("build-database: failed", error);
-  process.exit(1);
-});
+await buildDatabase({ databaseFile: DATABASE_FILE, logger: createLogger() });

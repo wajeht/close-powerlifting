@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "bun:test";
 
 import {
   getFilteredRankingsParamValidation,
   getFilteredRankingsQueryValidation,
   getRankValidation,
   getRankingsValidation,
-} from "./rankings.schema";
+} from "./rankings.schema.ts";
 
 describe("getRankingsValidation", () => {
   it("accepts an empty query", () => {

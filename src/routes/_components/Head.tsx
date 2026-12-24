@@ -1,6 +1,6 @@
 import type { FC } from "hono/jsx";
 
-import type { AppState } from "../_layouts/main";
+import type { AppState } from "../_layouts/main.tsx";
 
 const ANIMATIONS_CSS = `
 .fade-in-heading { animation: fadeInDown 0.4s forwards; opacity: 0; }

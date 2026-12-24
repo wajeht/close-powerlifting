@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "bun:test";
 
 import {
   getRecordsByEquipmentParamValidation,
   getRecordsBySexOrWeightClassParamValidation,
   getRecordsByWeightClassSexParamValidation,
   getRecordsQueryValidation,
-} from "./records.schema";
+} from "./records.schema.ts";
 
 describe("getRecordsQueryValidation", () => {
   it("accepts an empty query", () => {

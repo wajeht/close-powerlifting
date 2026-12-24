@@ -1,8 +1,8 @@
 import { OpenAPIHono, createRoute } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 
-import type { AppContext } from "../../../context";
-import { errorContent, jsonContent, paginatedResponse, successResponse } from "../api.schemas";
+import type { AppContext } from "../../../context.ts";
+import { errorContent, jsonContent, paginatedResponse, successResponse } from "../api.schemas.ts";
 import {
   MeetDetail,
   MeetHighlights,
@@ -11,11 +11,9 @@ import {
   getMeetParamValidation,
   getMeetQueryValidation,
   listMeetsQueryValidation,
-} from "./meets.schema";
-import { createMeetsService } from "./meets.service";
+} from "./meets.schema.ts";
 
-export function createMeetsRouter(context: AppContext) {
-  const service = createMeetsService(context.store);
+export function createMeetsRoutes({ meets }: Pick<AppContext, "meets">) {
   const app = new OpenAPIHono();
 
   app.openapi(
@@ -31,9 +29,9 @@ export function createMeetsRouter(context: AppContext) {
       tags: ["Meets"],
       summary: "List meets across federations",
     }),
-    async (c) => {
+    (c) => {
       const query = c.req.valid("query");
-      const { data, pagination } = await service.listMeets(query);
+      const { data, pagination } = meets.listMeets(query);
       return c.json(
         {
           status: "success" as const,
@@ -63,10 +61,10 @@ export function createMeetsRouter(context: AppContext) {
       tags: ["Meets"],
       summary: "Get meet highlights",
     }),
-    async (c) => {
+    (c) => {
       const params = c.req.valid("param");
       const query = c.req.valid("query");
-      const result = await service.getMeetHighlights(params, query);
+      const result = meets.getMeetHighlights(params, query);
       if (result == null) {
         throw new HTTPException(404, {
           message: `Meet "${params.federation}/${params.date}/${params.slug}" not found`,
@@ -100,10 +98,10 @@ export function createMeetsRouter(context: AppContext) {
       tags: ["Meets"],
       summary: "Get meet results",
     }),
-    async (c) => {
+    (c) => {
       const params = c.req.valid("param");
       const query = c.req.valid("query");
-      const result = await service.getMeet(params, query);
+      const result = meets.getMeet(params, query);
       if (result == null) {
         throw new HTTPException(404, {
           message: `Meet "${params.federation}/${params.date}/${params.slug}" not found`,

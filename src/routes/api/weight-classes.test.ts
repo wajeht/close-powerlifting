@@ -1,11 +1,11 @@
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "bun:test";
 
-import { createApp } from "../../app";
-import { createWeightClassTestContext } from "../../tests/fixtures";
-import { RecordsData } from "./records/records.schema";
-import { RankingEntry } from "./rankings/rankings.schema";
-import { UserProfile, Progression } from "./users/users.schema";
-import { MeetDetail, MeetHighlights } from "./meets/meets.schema";
+import { createApp } from "../../app.ts";
+import { createWeightClassTestContext } from "../../tests/fixtures.ts";
+import { RecordsData } from "./records/records.schema.ts";
+import { RankingEntry } from "./rankings/rankings.schema.ts";
+import { UserProfile, Progression } from "./users/users.schema.ts";
+import { MeetDetail, MeetHighlights } from "./meets/meets.schema.ts";
 
 let app: ReturnType<typeof createApp>;
 

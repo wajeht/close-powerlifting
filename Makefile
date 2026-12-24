@@ -24,7 +24,7 @@ help:
 	@echo "  lint             Run linter"
 	@echo "  format           Format code"
 	@echo "  typecheck        Run TypeScript type checking"
-	@echo "  check            Run lint + format + typecheck"
+	@echo "  check            Run typecheck + lint + format check + tests"
 	@echo ""
 	@echo "  snapshot-build   Build SQLite from the upstream OpenPowerlifting CSV"
 	@echo "Deployment:"
@@ -54,34 +54,32 @@ shell:
 # === Testing ===
 
 test:
-	@$(EXEC) npm run test
+	@$(EXEC) bun run test
 
 test-watch:
-	@$(EXEC) npm run test -- --watch
+	@$(EXEC) bun run test:watch
 
 test-coverage:
-	@$(EXEC) npm run test:coverage
+	@$(EXEC) bun run test:coverage
 
 # === Code Quality ===
 
 lint:
-	@$(EXEC) npm run lint
+	@$(EXEC) bun run lint
 
 format:
-	@$(EXEC) npm run format
+	@$(EXEC) bun run format
 
 typecheck:
-	@$(EXEC) npm run check -- --no-fmt --no-lint
+	@$(EXEC) bun run typecheck
 
 check:
-	@$(MAKE) lint
-	@$(MAKE) format
-	@$(MAKE) typecheck
+	@$(EXEC) bun run check
 
 # === Snapshot ===
 
 snapshot-build:
-	@npm run database:build
+	@bun run database:build
 
 # === Deployment ===
 

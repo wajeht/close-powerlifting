@@ -1,7 +1,7 @@
 import { z } from "@hono/zod-openapi";
 
-import { EquipmentSchema, EventSchema, PlaceSchema, UnitsSchema } from "../api.schemas";
-import { currentPageValidation, perPageValidation } from "../query.validation";
+import { EquipmentSchema, EventSchema, PlaceSchema, UnitsSchema } from "../api.schemas.ts";
+import { currentPageValidation, perPageValidation } from "../query.validation.ts";
 
 const usernameSlug = z
   .string()

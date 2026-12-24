@@ -1,13 +1,13 @@
 import { z } from "@hono/zod-openapi";
-import { parseWeightClass } from "../../../data/weight-class";
+import { parseWeightClass } from "../../../data/weight-class.ts";
 
-import { EquipmentSchema, EventSchema, SexSchema, UnitsSchema } from "../api.schemas";
+import { EquipmentSchema, EventSchema, SexSchema, UnitsSchema } from "../api.schemas.ts";
 import {
   currentPageValidation,
   federationSlugValidation,
   perPageValidation,
   yearPathValidation,
-} from "../query.validation";
+} from "../query.validation.ts";
 
 export const equipmentEnum = z.enum([
   "raw",

@@ -1,4 +1,4 @@
-import { styleText } from "node:util";
+import { styleText } from "util";
 
 type LogLevel = "DEBUG" | "INFO" | "WARN" | "ERROR" | "SILENT";
 

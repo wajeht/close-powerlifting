@@ -1,23 +1,22 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "bun:test";
 
-import { createTestContext } from "../../../tests/fixtures";
-import { createRecordsService } from "./records.service";
+import { createTestContext } from "../../../tests/fixtures.ts";
 
 function service() {
-  return createRecordsService(createTestContext().store);
+  return createTestContext().records;
 }
 
 describe("records service", () => {
   describe("groupRecords", () => {
-    it("returns categories with the expected keys", async () => {
-      const result = await service().groupRecords({ ageClass: null });
+    it("returns categories with the expected keys", () => {
+      const result = service().groupRecords({ ageClass: null });
       const keys = result.categories.map((c) => c.key);
       expect(keys).toContain("squat_full_power");
       expect(keys).toContain("total");
     });
 
-    it("only emits sections for the requested sex", async () => {
-      const result = await service().groupRecords({ sex: "F", ageClass: null });
+    it("only emits sections for the requested sex", () => {
+      const result = service().groupRecords({ sex: "F", ageClass: null });
       for (const cat of result.categories) {
         for (const section of cat.sections) {
           expect(section.sex).toBe("F");
@@ -25,8 +24,8 @@ describe("records service", () => {
       }
     });
 
-    it("only emits sections for the requested equipment group", async () => {
-      const result = await service().groupRecords({ equipmentGroup: "raw", ageClass: null });
+    it("only emits sections for the requested equipment group", () => {
+      const result = service().groupRecords({ equipmentGroup: "raw", ageClass: null });
       for (const cat of result.categories) {
         for (const section of cat.sections) {
           expect(section.equipment_group).toBe("raw");
@@ -34,8 +33,8 @@ describe("records service", () => {
       }
     });
 
-    it("emits the all-tested bucket for tested fixture lifters", async () => {
-      const result = await service().groupRecords({
+    it("emits the all-tested bucket for tested fixture lifters", () => {
+      const result = service().groupRecords({
         equipmentGroup: "all-tested",
         ageClass: null,
       });
@@ -47,8 +46,8 @@ describe("records service", () => {
       expect(ruth).not.toBeUndefined();
     });
 
-    it("serves age-class records from precomputed rows", async () => {
-      const result = await service().groupRecords({
+    it("serves age-class records from precomputed rows", () => {
+      const result = service().groupRecords({
         equipmentGroup: "raw",
         ageClass: "40-44",
       });

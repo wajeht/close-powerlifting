@@ -1,10 +1,10 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "bun:test";
 
 import {
   getFederationMeetsQueryValidation,
   getFederationsParamValidation,
   getFederationsValidation,
-} from "./federations.schema";
+} from "./federations.schema.ts";
 
 describe("getFederationsValidation", () => {
   it("accepts an empty query", () => {

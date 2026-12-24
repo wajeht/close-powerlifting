@@ -1,19 +1,10 @@
-import type { Knex } from "knex";
+import { pagination as paginationConfig } from "../../../config.ts";
+import type { SnapshotMetadata } from "../../../data/database.ts";
+import { buildPagination } from "../../../utils/helpers.ts";
+import type { createFederationsRepository, FederationRow } from "./federations.repository.ts";
+import type { GetFederationMeetsQueryType, GetFederationsType } from "./federations.schema.ts";
 
-import type { DataStoreType } from "../../../data/database";
-import { type Pagination, buildPagination } from "../../../utils/helpers";
-import { configuration } from "../../../configuration";
-import type { GetFederationsType, GetFederationMeetsQueryType } from "./federations.schema";
-
-const { defaultPerPage } = configuration.pagination;
 const REGEX_SLUG_STRIP = /[^a-z0-9]/g;
-
-export interface FederationRow {
-  slug: string;
-  code: string;
-  parent_slug: string | null;
-  meet_count: number;
-}
 
 export interface FederationDetail extends FederationRow {
   meets: Array<{
@@ -35,57 +26,36 @@ export interface FederationStats {
   meets_by_year: Array<{ year: number; meet_count: number }>;
 }
 
-interface MeetRow {
-  path: string;
-  meet_name: string;
-  date: string;
-  meet_country: string | null;
-  meet_state: string | null;
-  meet_town: string | null;
-  sanctioned: number;
-}
-
-interface YearCountRow {
-  year: number;
-  meet_count: string | number;
-}
-
-export function createFederationsService(store: DataStoreType) {
-  async function getFederations(query: GetFederationsType): Promise<{
-    data: FederationRow[];
-    pagination: Pagination;
-  }> {
-    const { db, metadata } = store.get();
-    const currentPage = query.current_page ?? 1;
-    const perPage = query.per_page ?? defaultPerPage;
-    const pagination = buildPagination(metadata.federations, currentPage, perPage);
-    const rows = await db<FederationRow>("federations")
-      .select("slug", "code", "parent_slug", "meet_count")
-      .orderBy("meet_count", "desc")
-      .limit(pagination.per_page)
-      .offset(pagination.from > 0 ? pagination.from - 1 : 0);
-    return { data: rows, pagination };
+export function createFederationsService({
+  repository,
+  metadata,
+}: {
+  repository: ReturnType<typeof createFederationsRepository>;
+  metadata: SnapshotMetadata;
+}) {
+  function getFederations(query: GetFederationsType) {
+    const pagination = buildPagination(
+      metadata.federations,
+      query.current_page ?? 1,
+      query.per_page ?? paginationConfig.defaultPerPage,
+    );
+    const data = repository.list(pagination.per_page, Math.max(0, pagination.from - 1));
+    return { data, pagination };
   }
 
-  async function getFederation(
-    slugInput: string,
+  function getFederation(
+    federation: string,
     query: GetFederationMeetsQueryType,
-  ): Promise<FederationDetail | null> {
-    const { db } = store.get();
-    const slug = toSlug(slugInput);
-    const fed = await getFederationRow(db, slug);
-    if (fed == null) return null;
+  ): FederationDetail | null {
+    const slug = toSlug(federation);
+    const row = repository.get(slug);
+    if (row == null) return null;
 
-    const meetQuery = db<MeetRow>("meets")
-      .where("federation_slug", slug)
-      .select("path", "meet_name", "date", "meet_country", "meet_state", "meet_town", "sanctioned")
-      .orderBy("date", "desc");
-    if (query.year != null) meetQuery.where("date", "like", `${query.year}-%`);
-    const meets = await meetQuery;
+    const meets = repository.meets(slug, query.year);
     return {
-      slug: fed.slug,
-      code: fed.code,
-      parent_slug: fed.parent_slug,
+      slug: row.slug,
+      code: row.code,
+      parent_slug: row.parent_slug,
       meet_count: meets.length,
       meets: meets.map((meet) => ({
         path: meet.path,
@@ -99,46 +69,21 @@ export function createFederationsService(store: DataStoreType) {
     };
   }
 
-  async function getFederationStats(slugInput: string): Promise<FederationStats | null> {
-    const { db } = store.get();
-    const slug = toSlug(slugInput);
-    const fed = await getFederationRow(db, slug);
-    if (fed == null) return null;
-
-    const stats = await db.raw<YearCountRow[]>(
-      `
-        SELECT
-          CAST(substr(date, 1, 4) AS INTEGER) AS year,
-          COUNT(*) AS meet_count
-        FROM meets
-        WHERE federation_slug = ?
-        GROUP BY substr(date, 1, 4)
-        ORDER BY year DESC
-      `,
-      [slug],
-    );
+  function getFederationStats(federation: string): FederationStats | null {
+    const slug = toSlug(federation);
+    const row = repository.get(slug);
+    if (row == null) return null;
 
     return {
-      slug: fed.slug,
-      code: fed.code,
-      parent_slug: fed.parent_slug,
-      total_meets: fed.meet_count,
-      meets_by_year: stats.map((row) => ({
-        year: Number(row.year),
-        meet_count: Number(row.meet_count),
-      })),
+      slug: row.slug,
+      code: row.code,
+      parent_slug: row.parent_slug,
+      total_meets: row.meet_count,
+      meets_by_year: repository.meetsByYear(slug),
     };
   }
 
   return { getFederations, getFederation, getFederationStats };
-}
-
-async function getFederationRow(db: Knex, slug: string): Promise<FederationRow | null> {
-  const row = await db<FederationRow>("federations")
-    .where("slug", slug)
-    .select("slug", "code", "parent_slug", "meet_count")
-    .first();
-  return row ?? null;
 }
 
 function toSlug(value: string): string {

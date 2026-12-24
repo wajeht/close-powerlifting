@@ -1,7 +1,3 @@
-import type { Context } from "hono";
-
-import { configuration } from "../configuration";
-
 export interface Pagination {
   items: number;
   pages: number;
@@ -38,19 +34,4 @@ export function inUnits(kg: number | null | undefined, units: Units): number | n
   if (kg == null) return null;
   if (units === "kg") return kg;
   return Math.round(kg * KG_TO_LBS * 100) / 100;
-}
-
-export interface HelpersType {
-  getHostName: (c: Context) => string;
-}
-
-export function createHelper(): HelpersType {
-  function getHostName(c: Context): string {
-    if (configuration.app.env === "development") {
-      return new URL(c.req.url).origin;
-    }
-    return configuration.app.domain;
-  }
-
-  return { getHostName };
 }

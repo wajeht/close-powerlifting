@@ -1,7 +1,7 @@
-import Database from "better-sqlite3";
-import { describe, expect, it } from "vite-plus/test";
+import { Database } from "bun:sqlite";
+import { describe, expect, it } from "bun:test";
 
-import { createDerivedTables } from "./materialized-tables";
+import { createDerivedTables } from "./materialized-tables.ts";
 
 const RECORD_METRICS = [
   { field: "best3_squat_kg", category: "squat_full_power" },
@@ -10,7 +10,7 @@ const RECORD_METRICS = [
   { field: "total_kg", category: "total" },
 ];
 
-function createRecordsDatabase(): Database.Database {
+function createRecordsDatabase(): Database {
   const db = new Database(":memory:");
   db.exec(`
     CREATE TABLE meets (
@@ -91,12 +91,14 @@ describe("record materialization", () => {
         createDerivedTables(db);
 
         const records = db
-          .prepare(`
+          .prepare(
+            `
             SELECT age_class, weight_class_kg, rank, lift_value
             FROM records
             WHERE category = ? AND sex = 'M' AND equipment_group = 'raw'
             ORDER BY age_class, weight_class_kg, rank
-          `)
+          `,
+          )
           .all(category);
         expect(records).toEqual([
           { age_class: null, weight_class_kg: 93, rank: 1, lift_value: 300 },

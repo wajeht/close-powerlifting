@@ -1,4 +1,4 @@
-import type { DataStoreType } from "../../../data/database";
+import type { SnapshotMetadata } from "../../../data/database.ts";
 
 export interface StatusData {
   lifters: number;
@@ -10,11 +10,8 @@ export interface StatusData {
   ingested_at: string;
 }
 
-export function createStatusService(store: DataStoreType) {
-  function getStatus(): StatusData | null {
-    const state = store.tryGet();
-    if (state == null) return null;
-    const { metadata } = state;
+export function createStatusService({ metadata }: { metadata: SnapshotMetadata }) {
+  function getStatus(): StatusData {
     return {
       lifters: metadata.lifters,
       meets: metadata.meets,

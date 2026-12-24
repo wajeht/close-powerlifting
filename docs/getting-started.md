@@ -2,8 +2,7 @@
 
 ## Prerequisites
 
-- Node.js >= 26.x (use [fnm](https://github.com/Schniz/fnm) or [nvm](https://github.com/nvm-sh/nvm))
-- npm
+- [Bun](https://bun.com) 1.5.0 (see `.bun-version`)
 - Enough free space for the OpenPowerlifting CSV and SQLite database
 - Docker (optional, for containerised development)
 
@@ -25,24 +24,28 @@ cp .env.example .env
 Install dependencies:
 
 ```bash
-npm install
+bun install
+bun run prepare
 ```
+
+`prepare` points Git at `.githooks`, which formats and lints staged files. Install scripts are turned off, so run it once per clone.
 
 Build the local SQLite snapshot before starting the server.
 
 ```bash
-npm run database:build
+bun run database:build
 ```
 
 The builder downloads the upstream CSV and writes `src/data/snapshot/close-powerlifting.sqlite`.
 
 ## Environment Variables
 
-| Variable     | Description                                         | Required |
-| ------------ | --------------------------------------------------- | -------- |
-| `APP_PORT`   | Server port (default: 80)                           | Yes      |
-| `APP_ENV`    | Environment: `development`, `production`, `testing` | Yes      |
-| `APP_DOMAIN` | Public domain URL                                   | Yes      |
+| Variable        | Description                                                  | Default                                       |
+| --------------- | ------------------------------------------------------------ | --------------------------------------------- |
+| `APP_PORT`      | Server port                                                  | `80`                                          |
+| `APP_ENV`       | Environment: `development`, `production`, `testing`, `local` | `development`                                 |
+| `APP_DOMAIN`    | Public domain, with or without `https://`                    | `localhost`                                   |
+| `DATABASE_FILE` | SQLite snapshot to serve                                     | `src/data/snapshot/close-powerlifting.sqlite` |
 
 That's the whole list. There is no auth, no email service, and no runtime ingest — every endpoint serves anonymous reads from the prebuilt SQLite snapshot.
 
@@ -51,13 +54,13 @@ That's the whole list. There is no auth, no email service, and no runtime ingest
 Run the dev server with Tailwind watch:
 
 ```bash
-npm run dev
+bun run dev
 ```
 
 Run only the API server (skip the Tailwind rebuild loop):
 
 ```bash
-npm run dev:api
+bun run dev:api
 ```
 
 Or with Docker:
@@ -68,7 +71,7 @@ docker compose -f docker-compose.dev.yml up
 
 Access the app at <http://localhost:80>.
 
-The HTTP server starts immediately but `GET /healthz` returns 503 until the SQLite snapshot is open. This should be fast because the CSV parsing and index building happen before release, not during app startup.
+The server opens the SQLite snapshot before it starts listening, and exits if the snapshot is missing. This is fast because the CSV parsing and index building happen before release, not during app startup.
 
 ## Snapshot
 
@@ -81,57 +84,60 @@ Run `make snapshot-build` to refresh local data after a schema change. The datab
 Run all tests:
 
 ```bash
-npm test
+bun test
 ```
 
 Watch mode:
 
 ```bash
-npm run test:watch
+bun run test:watch
 ```
 
 Single test file:
 
 ```bash
-APP_ENV=testing NODE_ENV=testing NODE_NO_WARNINGS=1 npx vp test src/path/to/test.ts
+bun test src/path/to/file.test.ts
 ```
 
 Coverage:
 
 ```bash
-npm run test:coverage
+bun run test:coverage
 ```
 
 Tests use a tiny SQLite fixture (7 lifters, 9 entries, 3 meets, 3 federations) built by `src/tests/fixtures.ts` — no snapshot files needed.
 
 ## Code Quality
 
-`vp check` runs format, lint, and type-check in one shot:
+`bun run check` runs type checks, lint, the format check and tests, the same as CI:
 
 ```bash
-npm run check       # check only
-npm run check:fix   # auto-fix where possible
-npm run format      # vp fmt --write .
-npm run lint        # vp lint --fix .
+bun run check       # everything
+bun run typecheck   # bun check
+bun run lint        # bun lint
+bun run lint:fix    # bun lint --fix
+bun run format      # bun fmt
 ```
 
 ## Build
 
-Build for production (compiles TypeScript + minifies Tailwind):
+Build for production (compiles the server into the executable `dist/server` and minifies Tailwind):
 
 ```bash
-npm run build
+bun run build
 ```
 
 Start the production server:
 
 ```bash
-npm run start
+bun run start
 ```
+
+The server is compiled ahead of time with [`bun compile`](https://bun.com/docs/compiler/aot), which Bun still marks as experimental. The build stops on type errors. The executable runs without Bun and only on the platform it was built on. It reads `public` and the SQLite snapshot from disk, so start it from the project root.
 
 ## Troubleshooting
 
 - **Port 80 permission denied**: change `APP_PORT` in `.env` to a higher port (e.g. 3000), or run with `sudo`.
-- **Node version mismatch**: `fnm use 26` or `nvm use 26`.
+- **Bun version mismatch**: install the version in `.bun-version`.
 - **Boot fails with "SQLite snapshot not found"**: run `make snapshot-build`.
-- **`/healthz` returns 503**: the SQLite snapshot is not open yet. Check the logs for `database ready`.
+- **`/healthz` returns 503**: the SQLite snapshot cannot be read. Check the logs for `snapshot query failed`.

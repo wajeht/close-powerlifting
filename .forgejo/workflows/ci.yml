@@ -10,9 +10,9 @@ on:
 jobs:
   check:
     name: Test
-    uses: wajeht/workflows/.forgejo/workflows/node.yml@62250772aee39dfcd69134b190e52f2dc2eb812a
+    uses: wajeht/workflows/.forgejo/workflows/bun.yml@62250772aee39dfcd69134b190e52f2dc2eb812a
     with:
-      scripts: rebuild:native check audit:signatures test:ci
+      scripts: check audit
 
   image:
     needs: check

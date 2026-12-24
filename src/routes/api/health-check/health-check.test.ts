@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it } from "bun:test";
 
-import { createApp } from "../../../app";
-import { createTestContext } from "../../../tests/fixtures";
+import { createApp } from "../../../app.ts";
+import { createTestContext } from "../../../tests/fixtures.ts";
 
 let app: ReturnType<typeof createApp>;
 

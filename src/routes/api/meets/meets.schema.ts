@@ -1,11 +1,17 @@
 import { z } from "@hono/zod-openapi";
 
-import { EquipmentSchema, EventSchema, PlaceSchema, SexSchema, UnitsSchema } from "../api.schemas";
+import {
+  EquipmentSchema,
+  EventSchema,
+  PlaceSchema,
+  SexSchema,
+  UnitsSchema,
+} from "../api.schemas.ts";
 import {
   currentPageValidation,
   federationSlugValidation,
   perPageValidation,
-} from "../query.validation";
+} from "../query.validation.ts";
 
 const isoDateValidation = z
   .string()

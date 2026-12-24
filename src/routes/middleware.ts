@@ -1,20 +1,15 @@
-import { getConnInfo } from "@hono/node-server/conninfo";
-import type { Context, MiddlewareHandler, NotFoundHandler, ErrorHandler } from "hono";
+import { getConnInfo } from "@hono/bun";
+import type { Context, ErrorHandler, MiddlewareHandler, NotFoundHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ZodError } from "zod";
 
-import { configuration } from "../configuration";
-import type { HelpersType } from "../utils/helpers";
-import type { LoggerType } from "../utils/logger";
-import { getCachedRouteHealth } from "./api/health-check/route-status.service";
-import { renderErrorPage } from "./general/ErrorPage";
-import { renderRateLimitPage } from "./general/RateLimitPage";
-import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { AppContext } from "../context.ts";
+import type { LoggerType } from "../utils/logger.ts";
+import { renderErrorPage } from "./general/ErrorPage.tsx";
+import { renderRateLimitPage } from "./general/RateLimitPage.tsx";
 
-const ONE_DAY_SECONDS = 86400;
-const ONE_HOUR_SECONDS = 3600;
 const SLOW_REQUEST_MS = 1000;
-
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX = 100;
 
@@ -27,21 +22,8 @@ export interface AppLocalState {
 
 declare module "hono" {
   interface ContextVariableMap {
-    hostname: string;
     state: AppLocalState;
   }
-}
-
-export interface MiddlewareType {
-  requestLoggerMiddleware: MiddlewareHandler;
-  rateLimitMiddleware: MiddlewareHandler;
-  hostNameMiddleware: MiddlewareHandler;
-  appLocalStateMiddleware: MiddlewareHandler;
-  cacheControlMiddleware: (maxAgeSeconds?: number) => MiddlewareHandler;
-  apiCacheControlMiddleware: MiddlewareHandler;
-  noCacheMiddleware: MiddlewareHandler;
-  notFoundHandler: NotFoundHandler;
-  errorHandler: ErrorHandler;
 }
 
 interface RateBucket {
@@ -49,7 +31,7 @@ interface RateBucket {
   resetAt: number;
 }
 
-function getClientIp(c: Context): string {
+function clientIp(c: Context): string {
   const forwarded = c.req.header("x-forwarded-for");
   if (forwarded != null) return forwarded.split(",")[0]!.trim();
   const real = c.req.header("x-real-ip");
@@ -61,8 +43,8 @@ function getClientIp(c: Context): string {
   }
 }
 
-export function createMiddleware(helpers: HelpersType, logger: LoggerType): MiddlewareType {
-  const requestLoggerMiddleware: MiddlewareHandler = async (c, next) => {
+export function requestLogger(logger: LoggerType): MiddlewareHandler {
+  return async (c, next) => {
     const start = Date.now();
 
     await next();
@@ -78,20 +60,22 @@ export function createMiddleware(helpers: HelpersType, logger: LoggerType): Midd
       query: hasQuery ? JSON.stringify(query) : undefined,
       status: c.res.status,
       duration: `${duration}ms`,
-      ip: getClientIp(c),
+      ip: clientIp(c),
       slow: duration >= SLOW_REQUEST_MS ? "true" : undefined,
       ua: c.req.header("user-agent")?.slice(0, 50),
     });
   };
+}
 
+export function rateLimiter({ config }: Pick<AppContext, "config">): MiddlewareHandler {
   const rateBuckets = new Map<string, RateBucket>();
   let nextRateBucketCleanup = 0;
 
-  const rateLimitMiddleware: MiddlewareHandler = async (c, next) => {
-    if (configuration.app.env !== "production") return next();
+  return async (c, next) => {
+    if (config.APP_ENV !== "production") return next();
     if (c.req.path === "/healthz" || c.req.path === "/health-check") return next();
 
-    const ip = getClientIp(c);
+    const ip = clientIp(c);
     if (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1") return next();
 
     const now = Date.now();
@@ -136,63 +120,64 @@ export function createMiddleware(helpers: HelpersType, logger: LoggerType): Midd
 
     return next();
   };
+}
 
-  const hostNameMiddleware: MiddlewareHandler = async (c, next) => {
-    c.set("hostname", helpers.getHostName(c));
-    await next();
-  };
-
+export function appLocalState({
+  config,
+  routeStatus,
+}: Pick<AppContext, "config" | "routeStatus">): MiddlewareHandler {
   const currentYear = new Date().getFullYear();
-  const appLocalStateMiddleware: MiddlewareHandler = async (c, next) => {
+  return async (c, next) => {
     c.set("state", {
-      domain: configuration.app.domain,
+      domain: config.APP_DOMAIN,
       currentYear,
-      env: configuration.app.env,
-      routeHealth: getCachedRouteHealth(),
+      env: config.APP_ENV,
+      routeHealth: routeStatus.getHealth(),
     });
     await next();
   };
+}
 
-  function cacheControlMiddleware(maxAgeSeconds: number = ONE_DAY_SECONDS): MiddlewareHandler {
-    return async (c, next) => {
-      c.header("Cache-Control", `public, max-age=${maxAgeSeconds}, stale-while-revalidate=60`);
-      await next();
-    };
+export function cacheControl(maxAgeSeconds: number): MiddlewareHandler {
+  return async (c, next) => {
+    c.header("Cache-Control", `public, max-age=${maxAgeSeconds}, stale-while-revalidate=60`);
+    await next();
+  };
+}
+
+export const noCache: MiddlewareHandler = async (c, next) => {
+  c.header("Cache-Control", "no-store, private");
+  c.header("Pragma", "no-cache");
+  await next();
+};
+
+export const notFoundHandler: NotFoundHandler = (c) => {
+  const isApiRoute = c.req.path.includes("/api/");
+  if (!isApiRoute) {
+    return renderErrorPage(c, {
+      statusCode: 404,
+      heading: "Page not found",
+      message: "The page you're looking for doesn't exist or has been moved.",
+    });
   }
+  return c.json(
+    {
+      status: "fail" as const,
+      request_url: c.req.url,
+      message: "The resource does not exist!",
+      errors: [],
+      data: [],
+    },
+    404,
+  );
+};
 
-  const apiCacheControlMiddleware: MiddlewareHandler = async (c, next) => {
-    c.header("Cache-Control", `public, max-age=${ONE_HOUR_SECONDS}, stale-while-revalidate=60`);
-    await next();
-  };
-
-  const noCacheMiddleware: MiddlewareHandler = async (c, next) => {
-    c.header("Cache-Control", "no-store, private");
-    c.header("Pragma", "no-cache");
-    await next();
-  };
-
-  const notFoundHandler: NotFoundHandler = (c) => {
-    const isApiRoute = c.req.path.includes("/api/");
-    if (!isApiRoute) {
-      return renderErrorPage(c, {
-        statusCode: 404,
-        heading: "Page not found",
-        message: "The page you're looking for doesn't exist or has been moved.",
-      });
-    }
-    return c.json(
-      {
-        status: "fail" as const,
-        request_url: c.req.url,
-        message: "The resource does not exist!",
-        errors: [],
-        data: [],
-      },
-      404,
-    );
-  };
-
-  const errorHandler: ErrorHandler = (err, c) => {
+export function errorHandler({
+  config,
+  logger,
+}: Pick<AppContext, "config" | "logger">): ErrorHandler {
+  const isDevelopment = config.APP_ENV === "development";
+  return (err, c) => {
     let statusCode = 500;
     let message =
       "The server encountered an internal error and was unable to complete your request.";
@@ -204,7 +189,7 @@ export function createMiddleware(helpers: HelpersType, logger: LoggerType): Midd
       statusCode = err.status;
       message = err.message;
     } else if (err instanceof Error) {
-      message = configuration.app.env === "development" ? err.stack || err.message : message;
+      message = isDevelopment ? err.stack || err.message : message;
     }
 
     const isApiRoute = c.req.path.includes("/api/");
@@ -215,13 +200,12 @@ export function createMiddleware(helpers: HelpersType, logger: LoggerType): Midd
     }
 
     if (!isApiRoute && !isHealthcheck) {
-      const showStack =
-        configuration.app.env === "development" && statusCode >= 500 && err instanceof Error;
+      const showStack = isDevelopment && statusCode >= 500 && err instanceof Error;
       return renderErrorPage(c, {
         statusCode,
         heading: "Something went wrong",
         message: "The server encountered an error and was unable to complete your request.",
-        errorStack: showStack ? ((err as Error).stack ?? null) : null,
+        errorStack: showStack ? (err.stack ?? null) : null,
       });
     }
 
@@ -235,17 +219,5 @@ export function createMiddleware(helpers: HelpersType, logger: LoggerType): Midd
       },
       statusCode as ContentfulStatusCode,
     );
-  };
-
-  return {
-    requestLoggerMiddleware,
-    rateLimitMiddleware,
-    hostNameMiddleware,
-    appLocalStateMiddleware,
-    cacheControlMiddleware,
-    apiCacheControlMiddleware,
-    noCacheMiddleware,
-    notFoundHandler,
-    errorHandler,
   };
 }

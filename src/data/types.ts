@@ -105,11 +105,4 @@ export type EquipmentGroup = "raw" | "wraps" | "single" | "multi" | "unlimited" 
 
 // Ranking metric keys. Each maps to an Entry field and a SQLite ranking column.
 export type RankMetric =
-  | "dots"
-  | "wilks"
-  | "glossbrenner"
-  | "goodlift"
-  | "total"
-  | "squat"
-  | "bench"
-  | "deadlift";
+  "dots" | "wilks" | "glossbrenner" | "goodlift" | "total" | "squat" | "bench" | "deadlift";

@@ -1,8 +1,8 @@
 import type { FC } from "hono/jsx";
 
-import { InfoCard } from "../_components/InfoCard";
-import { StatusBanner } from "../_components/StatusBanner";
-import type { RouteGroup } from "../api/health-check/route-status.service";
+import { InfoCard } from "../_components/InfoCard.tsx";
+import { StatusBanner } from "../_components/StatusBanner.tsx";
+import type { RouteGroup } from "../api/health-check/route-status.service.ts";
 
 interface StatusPageProps {
   ready: boolean;
