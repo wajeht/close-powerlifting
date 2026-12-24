@@ -3,11 +3,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { Readable, type Transform } from "node:stream";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 import Database, { type Database as DatabaseType, type Statement } from "better-sqlite3";
-import { parse as parseCsv } from "csv-parse";
 import unzipper from "unzipper";
 
 import type { LoggerType } from "../utils/logger";
@@ -225,29 +224,23 @@ async function parseIntoDatabase(zipPath: string, db: DatabaseType): Promise<Par
 
   db.exec("BEGIN");
   try {
-    await pipeline(
-      csvEntry.stream(),
-      createCsvParser(),
-      async function (rows: AsyncIterable<string[]>) {
-        for await (const row of rows) {
-          if (columnIndex == null) {
-            columnIndex = buildColumnIndex(row);
-            continue;
-          }
+    for await (const row of readCsvRows(csvEntry.stream())) {
+      if (columnIndex == null) {
+        columnIndex = buildColumnIndex(row);
+        continue;
+      }
 
-          const normalized = normalizeRow(row, columnIndex);
-          if (normalized == null) {
-            skipped++;
-            continue;
-          }
+      const normalized = normalizeRow(row, columnIndex);
+      if (normalized == null) {
+        skipped++;
+        continue;
+      }
 
-          const lifterId = getOrInsertLifter(normalized, lifterByUsername, insertLifter);
-          const meetId = getOrInsertMeet(normalized, meetByPath, insertMeet);
-          insertEntry.run(...entryValues(normalized.entry, lifterId, meetId));
-          entries++;
-        }
-      },
-    );
+      const lifterId = getOrInsertLifter(normalized, lifterByUsername, insertLifter);
+      const meetId = getOrInsertMeet(normalized, meetByPath, insertMeet);
+      insertEntry.run(...entryValues(normalized.entry, lifterId, meetId));
+      entries++;
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -261,8 +254,32 @@ function isCsvFile(file: unzipper.File): boolean {
   return file.path.endsWith(".csv") && file.type === "File";
 }
 
-function createCsvParser(): Transform {
-  return parseCsv({ columns: false, skip_empty_lines: true, relax_column_count: true });
+// OpenPowerlifting never quotes fields, so splitting is enough. Anything else must fail the build.
+async function* readCsvRows(csv: Readable): AsyncGenerator<string[]> {
+  let columns: number | null = null;
+  let rowNumber = 0;
+
+  for await (const line of readLines(csv)) {
+    rowNumber++;
+    if (line === "") continue;
+    const row = line.split(",");
+    columns ??= row.length;
+    if (row.length !== columns || line.includes('"')) {
+      throw new Error(`Unexpected CSV format on row ${rowNumber}`);
+    }
+    yield row;
+  }
+}
+
+async function* readLines(source: Readable): AsyncGenerator<string> {
+  source.setEncoding("utf8");
+  let partialLine = "";
+  for await (const chunk of source as AsyncIterable<string>) {
+    const lines = (partialLine + chunk).split("\n");
+    partialLine = lines.pop() ?? "";
+    yield* lines;
+  }
+  yield partialLine;
 }
 
 function getOrInsertLifter(
@@ -380,7 +397,6 @@ function writeMetadata(
 function finalizeDatabase(db: DatabaseType): void {
   db.pragma("user_version = " + DATABASE_SCHEMA_VERSION);
   db.exec("ANALYZE");
-  db.exec("VACUUM");
 }
 
 function humanSize(file: string): string {

@@ -56,7 +56,67 @@ function buildCsv(rows: Array<Partial<Record<ColumnName, string>>>): string {
   return `${lines.join("\n")}\n`;
 }
 
+async function buildFrom(csv: string, directory: string) {
+  vi.doMock("./database-files", async () => {
+    const actual = await vi.importActual<typeof import("./database-files")>("./database-files");
+    return {
+      ...actual,
+      SNAPSHOT_DIR: directory,
+      DATABASE_FILE: path.join(directory, DATABASE_FILE_NAME),
+    };
+  });
+  vi.doMock("unzipper", () => ({
+    default: {
+      Open: {
+        file: vi.fn(async () => ({
+          files: [{ path: "openpowerlifting.csv", type: "File", stream: () => csvStream(csv) }],
+        })),
+      },
+    },
+  }));
+  const fetchSnapshot = vi.fn(
+    async () =>
+      new Response("mock archive", {
+        headers: { "last-modified": "Mon, 12 May 2025 00:00:00 GMT" },
+      }),
+  );
+  vi.stubGlobal("fetch", fetchSnapshot);
+  const { buildDatabase } = await import("./database-builder");
+
+  await buildDatabase({
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    box: vi.fn(),
+    setLevel: vi.fn(),
+  });
+  return fetchSnapshot;
+}
+
+// Small chunks split rows and multi-byte characters, as a real stream can.
+function csvStream(csv: string): Readable {
+  const bytes = Buffer.from(csv);
+  const chunks: Buffer[] = [];
+  for (let start = 0; start < bytes.length; start += 7) {
+    chunks.push(bytes.subarray(start, start + 7));
+  }
+  return Readable.from(chunks, { objectMode: false });
+}
+
 describe("buildDatabase", () => {
+  it.each([
+    ["a quoted field", { Name: '"Quoted Lifter"' }],
+    ["an extra column", { Name: "Lifter, Extra" }],
+  ])("rejects %s and leaves no files", async (_, row) => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "close-powerlifting-builder-"));
+    snapshotDirectory = directory;
+
+    await expect(buildFrom(buildCsv([{}, row]), directory)).rejects.toThrow(
+      "Unexpected CSV format on row 3",
+    );
+    expect(await fs.readdir(directory)).toEqual([]);
+  });
+
   it("builds a snapshot with stable athletes, distinct weight classes, and valid records", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "close-powerlifting-builder-"));
     snapshotDirectory = directory;
@@ -81,41 +141,7 @@ describe("buildDatabase", () => {
         Place: "DQ",
       },
     ]);
-    vi.doMock("./database-files", async () => {
-      const actual = await vi.importActual<typeof import("./database-files")>("./database-files");
-      return { ...actual, SNAPSHOT_DIR: directory, DATABASE_FILE: databaseFile };
-    });
-    vi.doMock("unzipper", () => ({
-      default: {
-        Open: {
-          file: vi.fn(async () => ({
-            files: [
-              {
-                path: "openpowerlifting.csv",
-                type: "File",
-                stream: () => Readable.from([csv]),
-              },
-            ],
-          })),
-        },
-      },
-    }));
-    const fetchSnapshot = vi.fn(
-      async () =>
-        new Response("mock archive", {
-          headers: { "last-modified": "Mon, 12 May 2025 00:00:00 GMT" },
-        }),
-    );
-    vi.stubGlobal("fetch", fetchSnapshot);
-    const { buildDatabase } = await import("./database-builder");
-
-    await buildDatabase({
-      info: vi.fn(),
-      warn: vi.fn(),
-      error: vi.fn(),
-      box: vi.fn(),
-      setLevel: vi.fn(),
-    });
+    const fetchSnapshot = await buildFrom(csv, directory);
 
     const db = new Database(databaseFile, { readonly: true });
     try {
