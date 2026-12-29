@@ -7,7 +7,7 @@
       "dependencies": {
         "@hono/bun": "1.0.3",
         "@hono/swagger-ui": "0.6.6",
-        "@hono/zod-openapi": "1.7.1",
+        "@hono/zod-openapi": "1.7.2",
         "hono": "5.0.3",
         "zod": "4.6.7",
       },
@@ -25,7 +25,7 @@
 
     "@hono/swagger-ui": ["@hono/swagger-ui@0.6.6", "", { "peerDependencies": { "hono": ">=4.0.0" } }, "sha512-h3xL1TX89GbU0Vd2BxYR3v83vIpEjt5i6xERf1+fx0vuCPCl2PxLPHN48Y+bTY9m2Dy3xdgbID4ydQbnjUEzdw=="],
 
-    "@hono/zod-openapi": ["@hono/zod-openapi@1.7.1", "", { "dependencies": { "@asteasolutions/zod-to-openapi": "^9.1.0", "@hono/zod-validator": "^0.9.3", "openapi3-ts": "^4.5.0" }, "peerDependencies": { "hono": ">=4.13.18", "zod": "^4.0.0" } }, "sha512-gUPCziW7Aq+t2W1axxj4q6KtJGTiRCuNVEf0WIofAbgFKmyorBWXxpgxfbaHosbWkQZDGmXJ0Rd53swdD1lvkA=="],
+    "@hono/zod-openapi": ["@hono/zod-openapi@1.7.2", "", { "dependencies": { "@asteasolutions/zod-to-openapi": "^9.1.0", "@hono/zod-validator": "^0.9.3", "openapi3-ts": "^4.5.0" }, "peerDependencies": { "hono": ">=4.13.18", "zod": "^4.0.0" } }, "sha512-1a+1zbc+QOG+oTqyHcG/WYz62p4nV9AWJgCAfx2m0WgACX1ZzIMztTNVk3LzcwboNF6gjkumwDNbEnfA2jUJ5w=="],
 
     "@hono/zod-validator": ["@hono/zod-validator@0.9.3", "", { "peerDependencies": { "hono": ">=4.11.2", "zod": "^3.25.0 || ^4.0.0" } }, "sha512-QSFMEU++rM9Y8RYI1KWR7kvHEgC/uIRHsVDYijJ8I1VIyCz9H4nv/x6gC05WhYJeJ5340cgbS9HqD/cpxBv13Q=="],
 
