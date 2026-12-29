@@ -6,7 +6,7 @@
       "name": "close-powerlifting",
       "dependencies": {
         "@hono/bun": "1.0.3",
-        "@hono/swagger-ui": "0.6.5",
+        "@hono/swagger-ui": "0.6.6",
         "@hono/zod-openapi": "1.7.1",
         "hono": "5.0.3",
         "zod": "4.6.7",
@@ -23,7 +23,7 @@
 
     "@hono/bun": ["@hono/bun@1.0.3", "", { "peerDependencies": { "hono": ">=4.13.9 || ^5.0.0-0" } }, "sha512-1wbXG+EUJw7q96U/KOLudYF3Qd8FAvmteh/p7oFofEYcpuOD7Y3B0l6alafU4+58ubtEldIW+gMDNGBIQ+VEQQ=="],
 
-    "@hono/swagger-ui": ["@hono/swagger-ui@0.6.5", "", { "peerDependencies": { "hono": ">=4.0.0" } }, "sha512-2zTQSYn68kMs4kHRe6JgjwOIQ5aw2LEp8ceomQIM20CMb9vcgqh3mbz2Y3B9bu7qRoYGXN3pJ0SZTJNaWfacbw=="],
+    "@hono/swagger-ui": ["@hono/swagger-ui@0.6.6", "", { "peerDependencies": { "hono": ">=4.0.0" } }, "sha512-h3xL1TX89GbU0Vd2BxYR3v83vIpEjt5i6xERf1+fx0vuCPCl2PxLPHN48Y+bTY9m2Dy3xdgbID4ydQbnjUEzdw=="],
 
     "@hono/zod-openapi": ["@hono/zod-openapi@1.7.1", "", { "dependencies": { "@asteasolutions/zod-to-openapi": "^9.1.0", "@hono/zod-validator": "^0.9.3", "openapi3-ts": "^4.5.0" }, "peerDependencies": { "hono": ">=4.13.18", "zod": "^4.0.0" } }, "sha512-gUPCziW7Aq+t2W1axxj4q6KtJGTiRCuNVEf0WIofAbgFKmyorBWXxpgxfbaHosbWkQZDGmXJ0Rd53swdD1lvkA=="],
 
