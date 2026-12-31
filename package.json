@@ -36,7 +36,7 @@
     "@hono/bun": "1.0.3",
     "@hono/swagger-ui": "0.6.6",
     "@hono/zod-openapi": "1.7.3",
-    "hono": "5.0.3",
+    "hono": "5.0.7",
     "zod": "4.6.7"
   },
   "devDependencies": {
