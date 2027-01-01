@@ -10,9 +10,9 @@ concurrency:
 jobs:
   temp-cleanup:
     if: forgejo.event.pull_request.head.repo.full_name == forgejo.repository
-    uses: wajeht/docker-cd-deploy-workflow/.forgejo/workflows/temp-cleanup.yml@19cd643386a272104b20340cb71d504732b94ce4
+    uses: wajeht/docker-cd-deploy-workflow/.forgejo/workflows/temp-cleanup.yml@b17c2df6d68fb737bfd333dfaed939395b4c5005
     with:
-      scripts-ref: 19cd643386a272104b20340cb71d504732b94ce4
+      scripts-ref: b17c2df6d68fb737bfd333dfaed939395b4c5005
       app-path: apps/close-powerlifting
     secrets:
       HOME_OPS_TOKEN: ${{ secrets.HOME_OPS_TOKEN }}
